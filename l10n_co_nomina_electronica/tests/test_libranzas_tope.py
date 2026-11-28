@@ -7,6 +7,9 @@ verificacion: metodo de calculo y aplicacion/reversion sobre asignaciones
 reales; la regla salarial completa se prueba al correr -u + suite en servidor.
 """
 
+import importlib.util
+import os
+
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase, tagged
 
@@ -194,6 +197,58 @@ class TestLibranzasNominaReal(TransactionCase):
         slip.write({'input_line_ids': [(0, 0, {'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_libranzas').id, 'amount': 200000.0})]})
         slip.compute_sheet()          # no se detiene: la novedad sí se descuenta
         self.assertAlmostEqual(self._linea(slip, 'X_LIB_PCT').total, -200000.0, delta=0.01)
+
+    def _tipo_libranzas_ofrecido(self):
+        """La novedad «Libranzas» como puede estar en una base anterior a .343: activa y elegible en asignaciones salariales."""
+        tipo = self.env.ref('l10n_co_nomina_electronica.input_co_libranzas')
+        tipo.write({'active': True, 'available_in_attachments': True})
+        return tipo
+
+    def _migrar_343(self):
+        ruta = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'migrations', '18.0.3.0.343', 'post-migrate.py')
+        spec = importlib.util.spec_from_file_location('postmigrate_343', ruta)
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        modulo.migrate(self.env.cr, '18.0.3.0.342')
+        self.env.invalidate_all()
+
+    def test_la_migracion_archiva_la_novedad_libranzas_sin_asignacion_en_curso(self):
+        """H-F5-11: las asignaciones cerradas o canceladas no impiden archivar."""
+        tipo = self._tipo_libranzas_ofrecido()
+        slip = self._payslip('AsignacionTerminada')
+        for estado in ('close', 'cancel'):
+            self._asignacion(slip, tipo, 200000.0, self.entidad).write({'state': estado})
+        self._migrar_343()
+        self.assertFalse(tipo.active)
+
+    def test_con_una_asignacion_en_curso_la_migracion_no_archiva_y_el_recibo_pide_cerrarla(self):
+        """H-F5-11: el nativo no deja archivar un tipo con una asignación en curso (la actualización fallaría) y, mientras siga en curso, la novedad vuelve a cada recibo."""
+        tipo = self._tipo_libranzas_ofrecido()
+        base = self._payslip('AsignacionEnCurso')
+        asignacion = self._asignacion(base, tipo, 200000.0, self.entidad)
+        with self.assertLogs('postmigrate_343', 'WARNING') as avisos:
+            self._migrar_343()
+        self.assertTrue(tipo.active)
+        self.assertIn('tiene 1 ajuste(s) salarial(es) en curso', avisos.output[0])
+
+        def recibo(desde, hasta):
+            return self.env['hr.payslip'].create({
+                'name': 'Nómina %s' % desde, 'employee_id': base.employee_id.id, 'contract_id': base.contract_id.id, 'company_id': self.company.id,
+                'struct_id': self.structure.id, 'date_from': desde, 'date_to': hasta})
+
+        def novedad(slip):
+            return slip.input_line_ids.filtered(lambda e: e.input_type_id == tipo)
+
+        octubre = recibo('2026-10-01', '2026-10-31')
+        self.assertAlmostEqual(novedad(octubre).amount, 200000.0)
+        with self.assertRaisesRegex(UserError, 'ciérrela también'):
+            octubre.compute_sheet()
+        novedad(octubre).unlink()          # quitarla del recibo no basta: el siguiente la trae de nuevo
+        self.assertAlmostEqual(novedad(recibo('2026-11-01', '2026-11-30')).amount, 200000.0)
+        asignacion.write({'state': 'close'})
+        self.assertFalse(novedad(recibo('2026-12-01', '2026-12-31')))
+        self._migrar_343()
+        self.assertFalse(tipo.active)
 
     def test_libranza_sin_embargo_calcula_la_nomina(self):
         slip = self._payslip('SoloLibranza')

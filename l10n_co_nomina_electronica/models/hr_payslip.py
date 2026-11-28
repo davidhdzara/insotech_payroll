@@ -1595,7 +1595,7 @@ class HrPayslip(models.Model):
             if entradas and not recibo.struct_id.rule_ids._ne_alguna_lee_la_novedad('CO_LIBRANZAS'):
                 raise UserError(_(
                     'El recibo «%(recibo)s» de %(empleado)s tiene la novedad «Libranzas» por %(valor)s, que no descuenta nada. Registre la libranza como asignación salarial del empleado (tipo «Libranza», con su '
-                    'beneficiario) y quite la novedad del recibo.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name,
+                    'beneficiario) y quite la novedad del recibo. Si la novedad viene de una asignación salarial en curso de tipo «Libranzas», ciérrela también: mientras siga en curso, vuelve a aparecer en los recibos.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name,
                     valor=format_amount(self.env, sum(entradas.mapped('amount')), recibo.company_id.currency_id)))
 
     # ── «Reintegro» (.341): sin cuenta no se contabiliza a medias ──
