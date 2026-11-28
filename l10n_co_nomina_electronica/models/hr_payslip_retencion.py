@@ -3,7 +3,8 @@
 """R-2 (doc 108, opción C; David, 25-nov; porte a v19 de v18 .325, .326 y .327): retención en la fuente sobre los pagos del MES.
 
 Procedimiento 1: la retención se calcula con ``compute_retefuente`` sobre los pagos gravables del mes (mes por «Hasta») y se descuenta completa en el recibo que lo cierra; los anteriores no
-retienen y no hay reintegros. La liquidación siempre cierra; una bonificación retiene el saldo solo si el cierre ya está confirmado. Qué entra en la base lo dice el parámetro versionado
+retienen y no hay reintegros. La liquidación siempre cierra; una bonificación retiene el saldo solo si el cierre ya está confirmado. CC-15: una nómina que no cierra, calculada cuando ya está confirmado un
+cierre con «Hasta» igual o posterior al suyo, también retiene el saldo del mes (si no, ese pago quedaba sin retención). Qué entra en la base lo dice el parámetro versionado
 ``l10n_co_retefuente_base_mes``. Procedimiento 2: cada recibo retiene su porcentaje sobre sus propios pagos.
 
 Mes partido (H-F1-10: un recibo por tramo de la ficha; decisión del TL del 26-nov, opción A): un recibo no cierra si su contrato tiene otra versión que empieza después de su «Hasta» dentro del
@@ -63,7 +64,8 @@ class HrPayslipRetencion(models.Model):
     l10n_co_ne_rete_autorizada_disponible = fields.Monetary(string='Disponible autorizado', readonly=True, copy=False)
     l10n_co_ne_rete_sumados_ids = fields.Many2many(
         'hr.payslip', 'l10n_co_ne_rete_sumado_rel', 'cierre_id', 'sumado_id', string='Recibos sumados en la retención del cierre', readonly=True, copy=False, check_company=True,
-        help='Técnico (R-2): los recibos del mes que sumó el cálculo de este cierre. Mientras el cierre esté confirmado no se cancelan, no vuelven a borrador ni se reembolsan.')
+        help='Técnico (R-2): los recibos del mes que sumó el cálculo de la retención de este recibo (cierre, liquidación, nómina calculada después del cierre o bonificación posterior). Mientras este '
+             'recibo esté confirmado no se cancelan, no vuelven a borrador ni se reembolsan.')
 
     # ── qué recibo retiene ───────────────────────────────────────────
     def _ne_rete_codigo(self):
@@ -142,16 +144,28 @@ class HrPayslipRetencion(models.Model):
     def _ne_rete_es_procedimiento_1(self):
         return (self.version_id.l10n_co_ne_retention_procedure or self._ne_retefuente_config().procedure) == '1'
 
+    def _ne_rete_hay_cierre_confirmado(self, desde=None):
+        """¿Hay en el mes un cierre confirmado que ningún reembolso confirmado anule? ``desde``: solo los de «Hasta» igual o posterior."""
+        self.ensure_one()
+        cierres = self._ne_rete_confirmados_del_mes().filtered(lambda r: (not desde or r.date_to >= desde) and r._ne_rete_es_cierre())
+        return sum(-1 if cierre.credit_note else 1 for cierre in cierres) > 0
+
+    def _ne_rete_es_tardio(self):
+        """CC-15: ¿nómina de Procedimiento 1 que no cierra el mes, calculada con un cierre ya confirmado de «Hasta» igual o posterior? Un reembolso no. Un cierre con «Hasta» anterior (retiro y reingreso en el
+        mes) no cuenta: los recibos anteriores al cierre propio no retienen."""
+        self.ensure_one()
+        return bool(self._ne_rete_codigo() == 'CO_RETEFUENTE' and not self.credit_note and not self._ne_rete_es_cierre()
+                    and self._ne_rete_hay_cierre_confirmado(desde=self.date_to) and self._ne_rete_es_procedimiento_1())
+
     def _ne_rete_retiene_mes(self):
-        """¿Este recibo retiene sobre el mes (Procedimiento 1)? La nómina que cierra y la liquidación; la bonificación solo si ya hay un cierre confirmado en el mes."""
+        """¿Este recibo retiene sobre el mes (Procedimiento 1)? La nómina que cierra, la liquidación y la nómina tardía; la bonificación solo si ya hay un cierre confirmado en el mes."""
         self.ensure_one()
         codigo = self._ne_rete_codigo()
         if not codigo or not self._ne_rete_es_procedimiento_1():
             return False
         if codigo != 'CO_BON_RETE':
-            return self._ne_rete_es_cierre()
-        cierres = self._ne_rete_confirmados_del_mes().filtered(lambda r: r._ne_rete_es_cierre())
-        return sum(-1 if cierre.credit_note else 1 for cierre in cierres) > 0
+            return self._ne_rete_es_cierre() or self._ne_rete_es_tardio()
+        return self._ne_rete_hay_cierre_confirmado()
 
     def _ne_rete_validar_pendientes(self):
         """Antes de calcular un recibo que retiene por el mes: ningún recibo del mes que deba sumar puede estar sin confirmar, salvo los que van antes en este mismo cálculo. Para la nómina y la
@@ -305,7 +319,7 @@ class HrPayslipRetencion(models.Model):
         return format_amount(self.env, valor, self.currency_id)
 
     def _ne_rete_guardar_cifras(self, cifras):
-        """Al terminar el cálculo: guarda las tres cifras y, en un cierre, los recibos que sumó; borra la autorización si ya no corresponden y deja nota en el historial. Escribe por debajo de este ``write`` (``super``)."""
+        """Al terminar el cálculo: guarda las tres cifras y, si el recibo retiene por el mes, los recibos que sumó; borra la autorización si ya no corresponden y deja nota en el historial. Escribe por debajo de este ``write`` (``super``)."""
         for recibo in self:
             a_descontar, disponible, faltante = cifras.get(recibo.id, (0.0, 0.0, 0.0))
             comparar = recibo.currency_id.compare_amounts
@@ -313,7 +327,7 @@ class HrPayslipRetencion(models.Model):
                        or comparar(faltante, recibo.l10n_co_ne_rete_faltante))
             vals = {'l10n_co_ne_rete_a_descontar': a_descontar, 'l10n_co_ne_rete_disponible': disponible, 'l10n_co_ne_rete_faltante': faltante}
             sumados = recibo.browse()
-            if recibo._ne_rete_es_cierre() and recibo._ne_rete_es_procedimiento_1():
+            if recibo._ne_rete_retiene_mes():          # todo el que retiene por el mes protege lo que sumó
                 sumados = recibo._ne_rete_confirmados_del_mes() | recibo._ne_rete_en_el_mismo_calculo()
             vals['l10n_co_ne_rete_sumados_ids'] = [Command.set(sumados.ids)]
             borrar = recibo.l10n_co_ne_rete_autorizada and (
@@ -331,13 +345,13 @@ class HrPayslipRetencion(models.Model):
 
     # ── huella del cálculo (C-24) ────────────────────────────────────
     def _ne_rete_huella(self):
-        """Lo que la retención del mes lee fuera del recibo: si cierra y, cuando depende del mes, las cifras de cada recibo que hoy debe sumar."""
+        """Lo que la retención del mes lee fuera del recibo: si cierra y, cuando depende del mes (cierre, bonificación o nómina tardía), las cifras de cada recibo que hoy debe sumar."""
         self.ensure_one()
         codigo = self._ne_rete_codigo()
         if not codigo:
             return None
         cierra = self._ne_rete_es_cierre()
-        if not cierra and codigo != 'CO_BON_RETE':
+        if not cierra and codigo != 'CO_BON_RETE' and not self._ne_rete_es_tardio():
             return [False, []]
         sumados = self._ne_rete_sumados_vigentes()
         return [cierra, sorted([r.id] + [round(valor, 2) for valor in self._ne_rete_cifras_de(r)] for r in sumados)]
@@ -444,7 +458,7 @@ class HrPayslipRetencion(models.Model):
         if lineas:
             raise UserError(_(
                 'No se puede confirmar: la retención en la fuente no cabe en el recibo.\n%(recibos)s\nPara confirmar, el administrador de nómina debe marcar en el recibo «Autorizo confirmar con '
-                'retención incompleta». Lo que no se practica no se recauda solo.', recibos='\n'.join(lineas)))
+                'retención incompleta». Lo que no se practique no pasa al mes siguiente: solo lo descontaría otro recibo del mismo mes calculado después de confirmar este.', recibos='\n'.join(lineas)))
 
     def _ne_validar_neto_no_negativo(self):
         netos = set(self.env['hr.salary.rule']._NE_NETO_POR_ESTRUCTURA.values())

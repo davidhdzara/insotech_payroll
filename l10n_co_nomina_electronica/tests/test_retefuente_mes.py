@@ -16,7 +16,7 @@ from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase, tagged
 
-from .common_version import confirmar_a_mano, crear_aumento, crear_empleado_con_contrato, crear_usuario_nomina
+from .common_version import VALORES_COLOMBIA, confirmar_a_mano, crear_aumento, crear_contrato, crear_empleado_con_contrato, crear_usuario_nomina
 
 NATIVO = 'odoo.addons.hr_payroll.models.hr_payslip.HrPayslip.action_payslip_done'
 PARAMETRO = 'l10n_co_retefuente_base_mes'
@@ -373,6 +373,134 @@ class TestRetefuenteMes(MontajeRetencionMes):
         with self.assertRaisesRegex(UserError, 'uno por uno'):
             self._confirmar(cierre | bono)
 
+    # ── CC-15: la nómina calculada después de confirmar el cierre ────
+    def _tardia(self, **extra):
+        """El cierre (2.ª quincena) se calcula y confirma primero; después se crea la 1.ª."""
+        contrato = self._contrato(**extra)
+        cierre = self._hecho(self._segunda(contrato))
+        return contrato, cierre, self._primera(contrato)
+
+    def test_la_quincena_calculada_despues_del_cierre_retiene_lo_que_falta_del_mes(self):
+        _contrato, cierre, tardia = self._tardia()
+        # A mano: el cierre solo vio sus 6.000.000 (base 4.140.000 = 79,05 UVT, bajo 95): 0. El mes son 12.000.000: salud y pensión 480.000 cada una, 25 % de 11.040.000 = 2.760.000; base 8.280.000 = 158,0937 UVT;
+        # (158,0937 - 150) x 28 % + 10 = 12,2662 UVT x 52.374 = 642.432.
+        self.assertEqual(self._total(cierre, 'CO_RETEFUENTE'), 0.0)
+        self.assertAlmostEqual(-self._total(tardia, 'CO_RETEFUENTE'), RETENCION_12M, delta=1.0)
+        self.assertEqual(tardia.l10n_co_ne_rete_sumados_ids, cierre)
+        self.assertAlmostEqual(self._total(tardia, 'CO_RETEFUENTE_BASE_GROSS'), 6000000.0, delta=1.0, msg='La base guardada es la del propio recibo')
+
+    def test_calculada_antes_de_confirmar_el_cierre_pide_calcular_de_nuevo(self):
+        contrato = self._contrato()
+        cierre = self._segunda(contrato)
+        primera = self._primera(contrato)
+        self.assertFalse(primera.line_ids.filtered(lambda l: l.code == 'CO_RETEFUENTE'), 'Sin cierre confirmado no retiene')
+        self.assertFalse(primera.l10n_co_ne_rete_sumados_ids)
+        self.assertEqual(primera.l10n_co_ne_huella_calculo, primera._ne_huella_calculo())
+        self._hecho(cierre)
+        self.assertNotEqual(primera.l10n_co_ne_huella_calculo, primera._ne_huella_calculo())
+        primera.compute_sheet()
+        self.assertAlmostEqual(-self._total(primera, 'CO_RETEFUENTE'), RETENCION_12M, delta=1.0)
+
+    def test_dos_semanas_tardias_se_confirman_en_orden_y_el_mes_queda_completo(self):
+        contrato = self._contrato(salario=30000000.0, periodicidad='weekly')
+        cierre = self._hecho(self._recibo(contrato, date(2026, 9, 22), date(2026, 9, 28)))
+        una = self._recibo(contrato, date(2026, 9, 8), date(2026, 9, 14))
+        dos = self._recibo(contrato, date(2026, 9, 15), date(2026, 9, 21), calculado=False)
+        with self.assertRaisesRegex(UserError, re.escape(una._ne_referencia())):
+            dos.compute_sheet()
+        self._hecho(una)
+        dos.compute_sheet()
+        recibos = cierre | una | dos
+        base, ibc = (sum(self._total(r, c) for r in recibos) for c in ('CO_RETEFUENTE_BASE_GROSS', 'CO_RETEFUENTE_BASE_IBC'))
+        esperado = self._oraculo(dos, base, ibc, fecha_mes=dos.date_to, **self._aportes(*recibos))
+        self.assertGreater(esperado, 0.0)
+        self.assertAlmostEqual(-sum(self._total(r, 'CO_RETEFUENTE') for r in recibos), esperado, delta=2.0)
+        self.assertEqual(dos.l10n_co_ne_rete_sumados_ids, cierre | una)
+
+    def test_se_deshace_en_orden_la_tardia_su_corregida_y_el_cierre(self):
+        contrato, cierre, tardia = self._tardia()
+        self._hecho(tardia)
+        self._no_se_anula(cierre, tardia)
+        tardia.write({'state': 'paid'})
+        self._no_se_anula(cierre, tardia)
+        tardia.refund_sheet()
+        self._no_se_anula(cierre, tardia)          # el reembolso sin confirmar todavía no la anula
+        self._hecho(self._reembolso_de(tardia))
+        corregida = self._primera(contrato)
+        self.assertAlmostEqual(-self._total(corregida, 'CO_RETEFUENTE'), RETENCION_12M, delta=1.0, msg='lo devuelto por el reembolso se cobra otra vez')
+        self._hecho(corregida)
+        with self.assertRaisesRegex(UserError, re.escape(corregida._ne_referencia())):          # con la corregida confirmada el cierre vuelve a estar sumado
+            cierre.action_payslip_cancel()
+        corregida.action_payslip_cancel()
+        cierre.action_payslip_cancel()
+        self.assertEqual((corregida | cierre).mapped('state'), ['cancel', 'cancel'])
+
+    def test_tardia_con_el_cierre_incompleto_cobra_lo_que_falto_y_pide_autorizacion(self):
+        contrato = self._contrato()
+        self._hecho(self._bono(contrato, dia=10, monto=40000000.0))
+        cierre = self._segunda(contrato)
+        self.assertGreater(cierre.l10n_co_ne_rete_faltante, 0.0, 'Premisa: la retención del mes no cabe en el cierre')
+        with self.assertRaisesRegex(UserError, 'no pasa al mes siguiente'):
+            self._confirmar(cierre)
+        cierre.l10n_co_ne_rete_autorizada = True
+        self._hecho(cierre)
+        tardia = self._primera(contrato)
+        self.assertGreater(tardia.l10n_co_ne_rete_a_descontar, cierre.l10n_co_ne_rete_faltante, 'Lo que faltó más lo de su propio pago')
+        self.assertGreater(tardia.l10n_co_ne_rete_faltante, 0.0)
+        with self.assertRaisesRegex(UserError, 'retención incompleta'):
+            self._confirmar(tardia)
+        tardia.l10n_co_ne_rete_autorizada = True
+        self.assertTrue(self._confirmar(tardia).called)
+
+    def test_reingreso_en_el_mes_la_quincena_anterior_a_su_cierre_no_retiene(self):
+        retirado = self._contrato(fin=date(2026, 9, 5))
+        cierre = self._hecho(self._recibo(retirado, date(2026, 9, 1), date(2026, 9, 5)))
+        valores = {campo: valor for campo, valor in VALORES_COLOMBIA.items() if campo in self.env['hr.version']._fields}
+        nuevo = crear_contrato(self.env, dict(          # v19: el reingreso es otra versión con su propio inicio de contrato
+            valores, name='Reingreso Retención', employee_id=retirado.employee_id, structure_type_id=retirado.structure_type_id.id, wage=12000000.0,
+            date_start=date(2026, 9, 6), schedule_pay='semi-monthly'))
+        self.assertNotEqual(nuevo, retirado, 'Premisa: son dos contratos')
+        nuevo.generate_work_entries(date(2026, 9, 1), date(2026, 9, 30))
+        quincena = self._recibo(nuevo, date(2026, 9, 6), date(2026, 9, 15))
+        self.assertLess(cierre.date_to, quincena.date_to, 'Premisa: el cierre confirmado es anterior')
+        self.assertFalse(quincena.line_ids.filtered(lambda l: l.code == 'CO_RETEFUENTE'))
+        self.assertFalse(quincena.l10n_co_ne_rete_sumados_ids)
+
+    def test_la_liquidacion_posterior_suma_la_tardia_y_la_protege(self):
+        contrato, cierre, tardia = self._tardia(fin=date(2026, 9, 30))
+        self._hecho(tardia)
+        liquidacion = self._recibo(contrato, INGRESO, date(2026, 9, 30), estructura=self.liquidacion)
+        recibos = cierre | tardia
+        propia = sum(self._total(liquidacion, c) for c in liquidacion._ne_rete_codigos_base(self.liquidacion.rule_ids))
+        salarial = sum(liquidacion.line_ids.filtered(lambda l: l.category_id.code in ('DEV_SAL', 'HEX')).mapped('total'))
+        reales = self._aportes(*recibos)
+        reales['aporte_salud'] -= self._total(liquidacion, 'CO_LIQ_SALUD')
+        reales['aporte_pension'] -= self._total(liquidacion, 'CO_LIQ_PENSION')
+        del_mes = self._oraculo(liquidacion, propia + sum(self._total(r, 'CO_RETEFUENTE_BASE_GROSS') for r in recibos),
+                                salarial + sum(self._total(r, 'CO_RETEFUENTE_BASE_IBC') for r in recibos), fecha_mes=date(2026, 9, 30), **reales)
+        self.assertGreater(del_mes, RETENCION_12M)
+        self.assertAlmostEqual(liquidacion.l10n_co_ne_rete_a_descontar, del_mes - RETENCION_12M, delta=2.0, msg='lo que ya retuvo la tardía se resta')
+        self.assertTrue(recibos <= liquidacion.l10n_co_ne_rete_sumados_ids)
+        self._hecho(liquidacion)
+        self._no_se_anula(tardia, liquidacion)
+
+    def test_en_procedimiento_2_la_quincena_tardia_no_cambia(self):
+        contrato = self._contrato()
+        self._procedimiento_2(contrato)
+        self._hecho(self._segunda(contrato))
+        primera = self._primera(contrato)
+        self.assertAlmostEqual(-self._total(primera, 'CO_RETEFUENTE'), self._oraculo(primera, 6000000.0, 6000000.0), delta=1.0)
+        self.assertFalse(primera.l10n_co_ne_rete_sumados_ids)
+
+    def test_corregir_una_tardia_confirmada_pide_cancelar_el_original(self):
+        contrato = self._contrato(tipo=self.env.ref(PREFIJO + 'hr_payroll_structure_type_co'))
+        self._hecho(self._segunda(contrato))
+        tardia = self._hecho(self._primera(contrato))
+        asistente = self.env['hr.payslip.correction.wizard'].create({'employee_id': contrato.employee_id.id, 'payslip_id': tardia.id})
+        with self.assertRaisesRegex(UserError, 'Cancele primero el recibo original') as error:
+            asistente.action_correct_payslips()
+        self.assertIn(tardia._ne_referencia(), str(error.exception))
+
     # ── un cierre confirmado no deja anular lo que sumó ──────────────
     def test_el_cierre_guarda_los_recibos_que_sumo_y_nadie_los_escribe_por_fuera(self):
         primera, segunda = self._mes_cerrado()
@@ -434,6 +562,16 @@ class TestRetefuenteMes(MontajeRetencionMes):
         self._no_se_anula(antes, segunda)
         despues.action_payslip_cancel()
         self.assertEqual(despues.state, 'cancel')
+
+    def test_la_bonificacion_posterior_al_cierre_guarda_lo_que_sumo_y_lo_protege(self):
+        """CC-15: su retención se calcula sobre el cierre; sin esto el cierre se anulaba y quedaba la retención calculada sobre él."""
+        primera, segunda = self._mes_cerrado()
+        bono = self._hecho(self._bono(primera.version_id, dia=25))
+        self.assertEqual(bono.l10n_co_ne_rete_sumados_ids, primera | segunda)
+        self._no_se_anula(segunda, bono)
+        bono.action_payslip_cancel()
+        segunda.action_payslip_cancel()
+        self.assertEqual(segunda.state, 'cancel')
 
     def test_el_propio_cierre_se_cancela_y_despues_lo_que_sumo(self):
         primera, segunda = self._mes_cerrado()
@@ -752,3 +890,26 @@ class TestRetefuenteMesPartido(MontajeRetencionMes):
         self.assertTrue(b._ne_rete_es_cierre())
         self.assertAlmostEqual(-self._total(b, 'CO_RETEFUENTE'), self._mes(b, a, b), delta=1.0)
         self.assertTrue(self._confirmar(recibos).called)
+
+    # ── CC-15 en el mes partido ──────────────────────────────────────
+    def test_un_tramo_calculado_despues_del_cierre_confirmado_retiene_lo_que_falta(self):
+        va, vb = self._partido()
+        cierre = self._lote(va.employee_id, date(2026, 9, 16), date(2026, 9, 30))
+        self.assertEqual((len(cierre), cierre.version_id), (1, vb), 'Premisa: el lote de la segunda quincena trae solo el tramo nuevo')
+        self._hecho(cierre)
+        tramo = self._lote(va.employee_id, date(2026, 9, 1), date(2026, 9, 15))
+        self.assertEqual((len(tramo), tramo.version_id), (1, va))
+        retenido = -self._total(cierre, 'CO_RETEFUENTE')
+        esperado = self._mes(tramo, cierre, tramo) - retenido
+        self.assertGreater(esperado, 0.0)
+        self.assertAlmostEqual(-self._total(tramo, 'CO_RETEFUENTE'), esperado, delta=1.0)
+        self.assertEqual(tramo.l10n_co_ne_rete_sumados_ids, cierre)
+
+    def test_dos_tramos_tardios_del_mismo_lote_se_esperan_y_el_calculo_se_detiene(self):
+        """CC-15: solo el recibo que cierra suma borradores; dos tardíos calculados juntos no se pueden sumar entre sí."""
+        va, _vb = self._partido(periodicidad='semi-monthly', cambio=date(2026, 9, 10))
+        cierre = self._lote(va.employee_id, date(2026, 9, 16), date(2026, 9, 30), periodicidad='semi-monthly')
+        self.assertEqual(len(cierre), 1, 'Premisa: el lote de la segunda quincena trae un recibo')
+        self._hecho(cierre)
+        with self.assertRaisesRegex(UserError, 'sin confirmar'):
+            self._lote(va.employee_id, date(2026, 9, 1), date(2026, 9, 15), periodicidad='semi-monthly')
