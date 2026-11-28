@@ -198,14 +198,14 @@ class TestDocumentoGenerarReal(TransactionCase):
 
     # ── todas las listas del XML (.335, clase A) ─────────────────────
     _CONCEPTOS_DE_LINEA = (
-        'HED', 'HEN', 'HRN', 'HEDDF', 'HRDDF', 'HENDF', 'HRNDF', 'BonificacionS', 'BonificacionNS', 'AuxilioS', 'AuxilioNS', 'HuelgaLegal', 'OtroConceptoS', 'OtroConceptoNS',
+        'HED', 'HEN', 'HRN', 'HEDDF', 'HRDDF', 'HENDF', 'HRNDF', 'BonificacionS', 'BonificacionNS', 'AuxilioS', 'AuxilioNS', 'OtroConceptoS', 'OtroConceptoNS',
         'CompensacionO', 'CompensacionE', 'BonoEPCTVS', 'BonoEPCTVNS', 'BonoAlimS', 'BonoAlimNS', 'Comision', 'PagoTercero', 'Anticipo',
         'Sindicato', 'Sancion', 'Libranza', 'PagoTerceroDed', 'AnticipoDed', 'OtraDeduccion')
     _ELEMENTOS_POR_RECIBO = {          # (seccion, ruta): elementos que pone cada recibo
         ('Devengados', 'HEDs/HED'): 1, ('Devengados', 'HENs/HEN'): 1, ('Devengados', 'HRNs/HRN'): 1, ('Devengados', 'HEDDFs/HEDDF'): 1, ('Devengados', 'HRDDFs/HRDDF'): 1,
         ('Devengados', 'HENDFs/HENDF'): 1, ('Devengados', 'HRNDFs/HRNDF'): 1, ('Devengados', 'Vacaciones/VacacionesComunes'): 1, ('Devengados', 'Vacaciones/VacacionesCompensadas'): 1,
         ('Devengados', 'Incapacidades/Incapacidad'): 1, ('Devengados', 'Licencias/LicenciaMP'): 1, ('Devengados', 'Licencias/LicenciaR'): 1, ('Devengados', 'Licencias/LicenciaNR'): 1,
-        ('Devengados', 'Bonificaciones/Bonificacion'): 1, ('Devengados', 'Auxilios/Auxilio'): 1, ('Devengados', 'HuelgasLegales/HuelgaLegal'): 1,
+        ('Devengados', 'Bonificaciones/Bonificacion'): 1, ('Devengados', 'Auxilios/Auxilio'): 1,
         ('Devengados', 'OtrosConceptos/OtroConcepto'): 2, ('Devengados', 'Compensaciones/Compensacion'): 1, ('Devengados', 'BonoEPCTVs/BonoEPCTV'): 1,
         ('Devengados', 'Comisiones/Comision'): 1, ('Devengados', 'PagosTerceros/PagoTercero'): 1, ('Devengados', 'Anticipos/Anticipo'): 1,
         ('Deducciones', 'Sindicatos/Sindicato'): 1, ('Deducciones', 'Sanciones/Sancion'): 1, ('Deducciones', 'Libranzas/Libranza'): 1,
@@ -329,6 +329,19 @@ class TestDocumentoGenerarReal(TransactionCase):
         # Los obligatorios (1-1: NIE149/150 y NIE173/174) se escriben aunque valgan cero: el XSD los exige.
         self.assertEqual([a['CompensacionE'] for a in self._atributos(xml_bytes, 'Compensacion')], ['0.00'] * 2)
         self.assertEqual([a['SancionPublic'] for a in self._atributos(xml_bytes, 'Sancion')], ['0.00'] * 2)
+
+    def test_la_huelga_legal_con_valor_detiene_el_xml_y_en_cero_no_se_informa(self):
+        """Q-30 (Anexo Técnico V1.0, NIE143 a NIE145): el nodo de la huelga no tiene valor; los días saldrán de las ausencias (Q-102)."""
+        recibo = self._recibos_de_un_empleado_nuevo(((1, 31),))
+        self._agregar_una_linea_por_concepto(recibo, ('HuelgaLegal',))
+        huelga = recibo.line_ids.filtered(lambda l: l.salary_rule_id.l10n_co_ne_dian_concept == 'HuelgaLegal')
+        huelga.write({'quantity': 3.0, 'amount': 50000.0, 'total': 150000.0})
+        with self.assertRaisesRegex(UserError, 'T_LISTA_HUELGALEGAL'):
+            recibo._collect_payslip_data()
+        huelga.write({'amount': 0.0, 'total': 0.0})
+        self.assertNotIn('HuelgasLegales', recibo._collect_payslip_data()['devengados'])
+        raiz = etree.fromstring(self._xml_valido(self._documento_de(recibo)))
+        self.assertFalse(list(raiz.iter('{*}HuelgaLegal')))
 
     def test_un_concepto_con_un_solo_lado_no_escribe_el_otro_en_cero_ni_en_la_nomina_ni_en_la_nota(self):
         """Rechazo real de la DIAN (27-nov-2026, NE1): «Regla NIE139» por BonificacionS="0.00" con solo bonificacion no salarial en las dos quincenas."""

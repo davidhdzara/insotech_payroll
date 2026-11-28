@@ -4909,15 +4909,13 @@ class HrPayslip(models.Model):
                 'AuxilioNS': '%.2f' % sum(l.total for l in aux_ns),
             }]
 
-        # Huelga Legal
+        # Huelga Legal: el nodo solo lleva fechas y días (Anexo Técnico de Nómina V1.0, NIE143 a NIE145: no hay campo de valor). Hoy no se informa desde una regla (Q-102: saldrá de las ausencias, con sus fechas).
         if 'HuelgaLegal' in concept_lines:
-            devengados['HuelgasLegales'] = [{
-                'FechaInicio': str(self.date_from),
-                'FechaFin': str(self.date_to),
-                'Cantidad': str(self._ne_dias_xml(sum(
-                    l.quantity for l in concept_lines['HuelgaLegal']
-                ))),
-            }]
+            raise UserError(_(
+                'El recibo «%(recibo)s» de %(empleado)s tiene valor en «Huelga Legal» (%(reglas)s) y la nómina electrónica no tiene dónde informarlo: de la huelga solo admite las fechas y los días (Anexo Técnico '
+                'V1.0, NIE143 a NIE145). Deje en 0 el importe de la regla y vuelva a calcular el recibo. El módulo todavía no informa los días de huelga desde una regla salarial.',
+                recibo=self._ne_referencia(), empleado=self.employee_id.name,
+                reglas=', '.join(sorted({'«%s», código %s' % (l.salary_rule_id.name, l.salary_rule_id.code) for l in concept_lines['HuelgaLegal']}))))
 
         # Otros conceptos salariales y no salariales
         otros_s = concept_lines.get('OtroConceptoS', [])
