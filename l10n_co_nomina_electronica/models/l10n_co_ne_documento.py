@@ -544,7 +544,7 @@ class L10nCoNeDocumento(models.Model):
             clave = 'aceptado_composicion'
         else:
             return False
-        hoy = self._ne_composicion_de_hoy()
+        hoy = self.sudo()._ne_composicion_de_hoy()          # solo lectura: con «Pagos de Contabilidad» las fechas salen de asientos que quien opera la nómina puede no ver
         if hoy is None or hoy == self.payslip_ids:
             return False
         diferencia = self._ne_texto_de_la_diferencia(hoy)
@@ -1051,7 +1051,7 @@ class L10nCoNeDocumento(models.Model):
         # .341: un XML que nunca viajó solo sale (y solo se genera) si lleva lo que hoy se compondría; los totales, con la misma función que lo arma.
         hoy = None
         if not problemas and not self.incierto and (not self.state or self._ne_rechazado_por_regenerar()):
-            hoy = self._ne_composicion_de_hoy()
+            hoy = self.sudo()._ne_composicion_de_hoy()          # solo lectura, como la comprobación de los pagos de arriba: sin exigir permiso contable
         if hoy is not None and hoy != self.payslip_ids:
             problemas.append(_('Hoy el documento llevaría otros recibos (%s).', self._ne_texto_de_la_diferencia(hoy)))
         elif hoy is not None and contra_el_xml:
@@ -1059,7 +1059,7 @@ class L10nCoNeDocumento(models.Model):
                 en_el_xml = ne_xml_utils.totales_de_xml(base64.b64decode(self.xml_attachment_id.datas))
                 distintos = False
                 if any(valor is not None for valor in en_el_xml):          # se compara lo que el XML declara
-                    totales = self._collect_documento_data()['totales']
+                    totales = self.sudo()._collect_documento_data()['totales']          # solo se usan los dos totales
                     distintos = any(valor is None or abs(valor - float(totales[clave])) > 0.005 for valor, clave in zip(en_el_xml, ('DevengadosTotal', 'DeduccionesTotal')))
             except Exception as error:      # sin poder compararlo no se envía
                 problemas.append(_('No se puede comprobar que el XML generado corresponda a los recibos de hoy: %s', error))

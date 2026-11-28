@@ -6,11 +6,14 @@ mismo XML, avisando. Todo con *mock*: ninguna prueba llama a la DIAN."""
 from datetime import date
 from unittest.mock import patch
 
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests.common import TransactionCase, tagged
+
+from ..services import nomina_xml_builder
 
 from . import test_documento_enviar as enviar
 from .common_documento import DocumentoFixture
+from .test_documento_asistente import _xml_con_datos
 from .test_documento_reembolsos import LIQUIDACION, _linea, _reembolsar
 
 
@@ -150,6 +153,32 @@ class TestReembolsoPagado(DocumentoFixture, TransactionCase):
         self.soap.return_value = enviar.ACEPTADA
         self.Documento._cron_enviar_cola()
         self.assertEqual((self.soap.call_count, doc.state), (1, 'invoice_accepted'))
+
+    def test_lo_agregado_para_comparar_lee_los_pagos_sin_exigir_permiso_contable(self):
+        """Con «Pagos de Contabilidad», un administrador de nómina sin permiso contable: la comparación al enviar, su aviso y la lista de recibos del resumen leen las fechas con elevación, igual que la
+        comprobación de pagos que ya existía. Aquí «Contabilidad» solo responde al sistema."""
+        self.patch(nomina_xml_builder, 'build_nomina_individual_v2', _xml_con_datos)          # con totales, para que también se comparen
+        doc = self._generado(self._doc(), encolar=False)
+        self.company.l10n_co_ne_fuente_fecha_pago = 'contabilidad'
+
+        def fechas(recibo):
+            if not recibo.env.su:
+                raise AccessError('sin permiso contable')
+            return [recibo.paid_date]
+        self.patch(type(self.env['hr.payslip']), '_ne_fechas_segun_contabilidad', fechas)
+        usuario = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Nómina sin contabilidad', 'login': 'ne_nomina_sin_contabilidad', 'company_id': self.company.id, 'company_ids': [(6, 0, self.company.ids)],
+            'groups_id': [(6, 0, [self.env.ref(grupo).id for grupo in ('base.group_user', 'hr_payroll.group_hr_payroll_manager')])]})
+        with self.assertRaises(AccessError):          # premisa: por sí solo no lee los pagos
+            self.Documento.with_user(usuario).with_company(self.company)._ne_recibos_del_mes(self.company, doc.employee_id, doc.period)
+        propio = doc.with_user(usuario).with_company(self.company)
+        propio._ne_exigir_pagos_vigentes(contra_el_xml=True)
+        grupo = {'documentos': propio, 'period': doc.period, 'company': self.company, 'employee': doc.employee_id}
+        self.assertEqual(self.env['l10n.co.ne.documento.send'].with_user(usuario).with_company(self.company)._ne_recibos_que_van(grupo), doc.payslip_ids)
+        self.soap.return_value = enviar.CONEXION
+        doc._ne_enviar_uno()
+        self._nuevo_pagado(doc.payslip_ids[0])
+        self.assertEqual(propio._ne_alerta_composicion()[0], 'fallo_envio_composicion')
 
     def test_el_envio_fallido_se_reintenta_avisando_y_el_aviso_sigue_al_aceptarse(self):
         doc = self._generado(self._doc(), encolar=False)
