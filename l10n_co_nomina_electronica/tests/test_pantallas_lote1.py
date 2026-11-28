@@ -6,11 +6,13 @@ from datetime import date
 
 from lxml import etree
 
+from odoo.exceptions import AccessError
 from odoo.tests.common import TransactionCase, tagged
 from odoo.tools.safe_eval import safe_eval
 
 from . import test_documento_enviar as enviar
 from .common_documento import DocumentoFixture
+from .common_version import crear_usuario_nomina
 
 
 @tagged('post_install', '-at_install')
@@ -85,3 +87,21 @@ class TestResumenDelEnvio(DocumentoFixture, TransactionCase):
         resumen = str(Envio._ne_resumen(grupos))
         for recibo in (primera, segunda):
             self.assertIn('%s a %s' % (recibo.date_from, recibo.date_to), resumen)
+
+    def test_la_lista_de_recibos_lee_los_pagos_sin_exigir_permiso_contable(self):
+        """Q-83: con «Pagos de Contabilidad», un administrador de nómina sin permiso contable. Aquí «Contabilidad» solo responde al sistema."""
+        doc = self._documento(date(2024, 3, 1))
+        self.company.l10n_co_ne_fuente_fecha_pago = 'contabilidad'
+
+        def fechas(recibo):
+            if not recibo.env.su:
+                raise AccessError('sin permiso contable')
+            return [recibo.paid_date]
+        self.patch(type(self.env['hr.payslip']), '_ne_fechas_segun_contabilidad', fechas)
+        usuario = crear_usuario_nomina(self.env, self.company, 'ne_nomina_sin_contabilidad', administrador=True)
+        Documento = self.env['l10n.co.ne.documento'].with_user(usuario).with_company(self.company)
+        with self.assertRaises(AccessError):          # premisa: por sí solo no lee los pagos
+            Documento._ne_recibos_del_mes(self.company, doc.employee_id, doc.period)
+        grupo = {'documentos': doc.with_user(usuario).with_company(self.company), 'period': doc.period, 'company': self.company, 'employee': doc.employee_id}
+        van = self.env['l10n.co.ne.documento.send'].with_user(usuario).with_company(self.company)._ne_recibos_que_van(grupo)
+        self.assertEqual(van, doc.payslip_ids)

@@ -156,7 +156,7 @@ class L10nCoNeDocumentoSend(models.AbstractModel):
             return documentos.payslip_ids
         if not grupo['period']:
             return self.env['hr.payslip']
-        return self.env['l10n.co.ne.documento']._ne_recibos_del_mes(grupo['company'], grupo['employee'], grupo['period'])
+        return self.env['l10n.co.ne.documento'].sudo()._ne_recibos_del_mes(grupo['company'], grupo['employee'], grupo['period'])          # solo lectura (nombres y fechas de los recibos)
 
     @api.model
     def _ne_resumen(self, grupos):
