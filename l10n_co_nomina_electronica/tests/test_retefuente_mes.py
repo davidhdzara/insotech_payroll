@@ -269,10 +269,9 @@ class TestRetefuenteMes(MontajeRetencionMes):
         self.assertAlmostEqual(semestre.fixed_percentage, calculo['retencion_uvt'] / calculo['base_uvt'] * 100, places=2)
 
     def test_el_porcentaje_fijo_usa_la_tabla_vigente_el_dia_del_calculo(self):
-        """.334: en diciembre se calcula el semestre siguiente (UVT de ese año) con la tabla vigente ese día, no con la que ya esté cargada para el 1 de enero. Tablas planas: el porcentaje es el de la tabla."""
+        """.334: en diciembre se calcula el semestre siguiente con la tabla vigente ese día, no con la que ya esté cargada para el 1 de enero. Tablas planas: el porcentaje es el de la tabla."""
         contrato = self._contrato()
         self._procedimiento_2(contrato, porcentaje=0.0)          # el recibo de septiembre necesita el porcentaje de su semestre
-        self.env['l10n.co.retefuente.uvt'].create({'year': '2027', 'company_id': self.company.id, 'procedure': '1'})
         self._hecho(self._primera(contrato, novedades=[('CO_BONIF_NOSAL', 20000000.0)]))
         tabla = self.env.ref(PREFIJO + 'rule_parameter_tabla_retencion_art383')
         for desde, tarifa in ((date(2026, 12, 1), '0.20'), (date(2027, 1, 1), '0.30')):
@@ -281,6 +280,24 @@ class TestRetefuenteMes(MontajeRetencionMes):
             contrato.action_calculate_retention_procedure2()
         semestre = self.env['l10n.co.retefuente.procedure2'].search([('employee_id', '=', contrato.employee_id.id), ('semester_start', '=', date(2027, 1, 1))])
         self.assertAlmostEqual(semestre.fixed_percentage, 20.0, places=2)
+
+    def test_el_porcentaje_fijo_se_divide_por_la_uvt_del_anio_del_calculo(self):
+        """Q-23 (Decreto 1625/2016, art. 1.2.4.1.4, parágrafo): en diciembre de 2026 se usa la UVT de 2026 aunque la de 2027 ya esté cargada y aunque no exista la configuración de 2027; en junio, igual que antes."""
+        contrato = self._contrato(periodicidad='monthly')
+        self._procedimiento_2(contrato, porcentaje=0.0)          # el recibo de septiembre lo necesita
+        Semestres = self.env['l10n.co.retefuente.procedure2']
+        self._hecho(self._recibo(contrato, date(2026, 9, 1), date(2026, 9, 30)))
+        uvt = self.env.ref(PREFIJO + 'rule_parameter_uvt')
+        self.env['hr.rule.parameter.value'].create({'rule_parameter_id': uvt.id, 'date_from': date(2027, 1, 1), 'parameter_value': '100000'})
+        self.env['l10n.co.retefuente.uvt'].search([('year', '=', '2027')]).unlink()
+        # A mano con la UVT 2026 (52.374): de 12.000.000, menos salud y pensión (480.000 cada una) y el 25 %, queda una base de 8.280.000 = 158,0937 UVT; (158,0937 - 150) x 28 % + 10 = 12,2662 UVT, el 7,7589 %.
+        # Con una UVT de 100.000 la base serían 82,8 UVT: 0 %.
+        for hoy, inicio in (('2026-06-15', date(2026, 7, 1)), ('2026-12-10', date(2027, 1, 1))):
+            with self.subTest(hoy=hoy):
+                with freeze_time(hoy):
+                    contrato.action_calculate_retention_procedure2()
+                semestre = Semestres.search([('employee_id', '=', contrato.employee_id.id), ('semester_start', '=', inicio)])
+                self.assertAlmostEqual(semestre.fixed_percentage, 7.7589, places=2)
 
     def test_la_prima_en_procedimiento_2_usa_el_porcentaje_del_contrato(self):
         contrato = self._contrato(salario=20000000.0)

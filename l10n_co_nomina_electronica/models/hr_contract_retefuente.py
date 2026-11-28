@@ -105,7 +105,8 @@ class HrVersionRetefuenteProcedure(models.Model):
         sobre ese promedio (vía ``compute_retefuente(force_procedure='1')``,
         sin importar el procedimiento por defecto de la configuración
         anual) y guarda el % resultante como el fijo vigente para el
-        semestre que arranca.
+        semestre que arranca. La UVT (y los topes) son los del AÑO DEL CÁLCULO, no los del año del semestre: «se divide por el
+        valor de la UVT del correspondiente año del cálculo» (Decreto 1625/2016, art. 1.2.4.1.4, parágrafo).
         """
         self.ensure_one()
         if self.l10n_co_ne_retention_procedure != '2':
@@ -157,7 +158,7 @@ class HrVersionRetefuenteProcedure(models.Model):
         avg_pension = sum(por_mes[m][3] for m in meses) / months_considered
 
         RetefuenteUvt = self.env['l10n.co.retefuente.uvt']
-        rete_cfg = RetefuenteUvt.get_uvt_for_year(next_semester_start.year, self.company_id)
+        rete_cfg = RetefuenteUvt.get_uvt_for_year(today.year, self.company_id)          # Q-23: en diciembre es el año que termina
         result = rete_cfg.compute_retefuente(
             self.employee_id, avg_gross, avg_ibc, avg_ibc,
             self.company_id, contract=self, force_procedure='1',
