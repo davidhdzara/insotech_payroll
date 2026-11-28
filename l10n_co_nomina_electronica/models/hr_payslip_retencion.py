@@ -58,8 +58,8 @@ class HrPayslipRetencion(models.Model):
     l10n_co_ne_rete_autorizada_disponible = fields.Monetary(string='Disponible autorizado', readonly=True, copy=False)
     l10n_co_ne_rete_sumados_ids = fields.Many2many(
         'hr.payslip', 'l10n_co_ne_rete_sumado_rel', 'cierre_id', 'sumado_id', string='Recibos sumados en la retención del cierre', readonly=True, copy=False, check_company=True,
-        help='Técnico: los recibos confirmados del mes que tuvo en cuenta el cálculo de este recibo (los que sumó la retención del cierre y, en la liquidación, los días ya pagados). Mientras este recibo esté '
-             'confirmado no se cancelan ni se reembolsan.')
+        help='Técnico: los recibos confirmados del mes que tuvo en cuenta el cálculo de este recibo (los que sumó su retención del mes —cierre, liquidación, nómina calculada después del cierre o bonificación '
+             'posterior— y, en la liquidación, los días ya pagados). Mientras este recibo esté confirmado no se cancelan ni se reembolsan.')
 
     # ── qué recibo retiene ───────────────────────────────────────────
     def _ne_rete_codigo(self):
@@ -266,15 +266,14 @@ class HrPayslipRetencion(models.Model):
         return formatLang(self.env, valor, currency_obj=self.currency_id)
 
     def _ne_rete_guardar_cifras(self, cifras):
-        """Al terminar el cálculo: guarda las tres cifras y, en un cierre, los recibos que sumó; borra la autorización si ya no corresponden y deja nota en el historial. Escribe por debajo de este ``write`` (``super``)."""
+        """Al terminar el cálculo: guarda las tres cifras y, si el recibo retiene por el mes, los recibos que sumó; borra la autorización si ya no corresponden y deja nota en el historial. Escribe por debajo de este ``write`` (``super``)."""
         for recibo in self:
             a_descontar, disponible, faltante = cifras.get(recibo.id, (0.0, 0.0, 0.0))
             comparar = recibo.currency_id.compare_amounts
             cambian = (comparar(a_descontar, recibo.l10n_co_ne_rete_a_descontar) or comparar(disponible, recibo.l10n_co_ne_rete_disponible)
                        or comparar(faltante, recibo.l10n_co_ne_rete_faltante))
             vals = {'l10n_co_ne_rete_a_descontar': a_descontar, 'l10n_co_ne_rete_disponible': disponible, 'l10n_co_ne_rete_faltante': faltante}
-            suma_el_mes = (recibo._ne_rete_es_cierre() and recibo._ne_rete_es_procedimiento_1()) or recibo._ne_rete_es_tardio()
-            sumados = recibo._ne_rete_confirmados_del_mes() if suma_el_mes else recibo.browse()
+            sumados = recibo._ne_rete_confirmados_del_mes() if recibo._ne_rete_retiene_mes() else recibo.browse()          # todo el que retiene por el mes protege lo que sumó
             if not recibo.credit_note:
                 sumados |= recibo._ne_liq_pagados()          # P0: los días que la liquidación no volvió a pagar (cualquier procedimiento)
             vals['l10n_co_ne_rete_sumados_ids'] = [Command.set(sumados.ids)]

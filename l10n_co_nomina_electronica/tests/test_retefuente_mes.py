@@ -519,6 +519,16 @@ class TestRetefuenteMes(TransactionCase):
         despues.action_payslip_cancel()
         self.assertEqual(despues.state, 'cancel')
 
+    def test_la_bonificacion_posterior_al_cierre_guarda_lo_que_sumo_y_lo_protege(self):
+        """CC-15: su retención se calcula sobre el cierre; sin esto el cierre se anulaba y quedaba la retención calculada sobre él."""
+        primera, segunda = self._mes_cerrado()
+        bono = self._hecho(self._bono(primera.contract_id, dia=25))
+        self.assertEqual(bono.l10n_co_ne_rete_sumados_ids, primera | segunda)
+        self._no_se_anula(segunda, bono)
+        bono.action_payslip_cancel()
+        segunda.action_payslip_cancel()
+        self.assertEqual(segunda.state, 'cancel')
+
     def test_el_propio_cierre_se_cancela_y_despues_lo_que_sumo(self):
         primera, segunda = self._mes_cerrado()
         segunda.action_payslip_cancel()
