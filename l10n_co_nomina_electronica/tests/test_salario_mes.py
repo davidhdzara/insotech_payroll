@@ -50,6 +50,22 @@ class TestSalarioMes(TransactionCase):
         condicion = nodo.get('invisible')
         return not (condicion and safe_eval(condicion, {'schedule_pay': schedule_pay, 'company_country_code': pais}))
 
+    def test_la_ayuda_de_los_dos_quincenales_sale_solo_en_colombia_y_en_su_opcion(self):
+        """Q-47: «semi-monthly» y «bi-weekly» se leen igual en español; la ayuda dice cuál es cuál sin tocar el campo nativo."""
+        ayudas = self.arch.xpath("//page[@name='payroll_information']//div[starts-with(@name, 'l10n_co_ne_ayuda_')]")
+        self.assertEqual(len(ayudas), 2)
+        for ayuda in ayudas:
+            self.assertEqual(ayuda.getparent(), self._fila_del_salario().getparent(), 'La ayuda va junto a la fila del salario')
+            self.assertEqual(set(ayuda.attrib), {'name', 'colspan', 'invisible'}, 'Sin clases ni estilos propios')
+        for pais in ('CO', 'MX'):
+            for valor in self.valores_schedule_pay:
+                with self.subTest(pais=pais, schedule_pay=valor):
+                    visibles = [''.join(d.itertext()).strip() for d in ayudas if self._visible(d, valor, pais)]
+                    esperado = {'semi-monthly': 'Quincenal', 'bi-weekly': 'Catorcenal'}.get(valor) if pais == 'CO' else None
+                    self.assertEqual(len(visibles), 1 if esperado else 0)
+                    if esperado:
+                        self.assertIn(esperado, visibles[0])
+
     def test_la_vista_del_contrato_carga_con_el_rotulo_colombiano(self):
         texto = self._texto_co()
         self.assertEqual(''.join(texto.itertext()).strip(), TEXTO_CO)
