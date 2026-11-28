@@ -410,6 +410,21 @@ class TestDocumentoGenerarReal(TransactionCase):
         for seccion, esperado in (('Devengados', ['Basico']), ('Deducciones', ['Salud', 'FondoPension'])):
             self.assertEqual([etree.QName(n).localname for n in raiz.find('{*}%s' % seccion)], esperado, seccion)
 
+    def test_pensionado_y_cesantias_sin_intereses_llevan_los_obligatorios_en_cero(self):
+        """Q-81 (Anexo V1.0 y XSD 1.0.6): ``FondoPension`` y ``PagoIntereses`` son obligatorios y se escriben aunque valgan cero. Que la DIAN acepte esos ceros NO está verificado."""
+        recibo = self._recibos_de_un_empleado_nuevo(((1, 31),))
+        recibo.write({'state': 'verify'})
+        recibo.employee_id.l10n_co_ne_worker_subtype = '01'          # pensionado por vejez activo
+        recibo.contract_id.l10n_co_pila_subtipo_cotizante = '01'
+        recibo.input_line_ids = [Command.create({'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_cesantias').id, 'amount': 800000.0})]
+        recibo.compute_sheet()
+        recibo.write({'state': 'paid', 'paid_date': date(2026, 3, 31)})
+        self.assertFalse(recibo.line_ids.filtered(lambda l: l.code == 'CO_PENSION_EMP'), 'Premisa: el pensionado no cotiza pensión')
+        raiz = etree.fromstring(self._xml_valido(self._documento_de(recibo)))
+        self.assertEqual(dict(raiz.find('.//{*}Deducciones/{*}FondoPension').attrib), {'Porcentaje': '0.00', 'Deduccion': '0.00'})
+        self.assertEqual(dict(raiz.find('.//{*}Devengados/{*}Cesantias').attrib), {'Pago': '800000.00', 'Porcentaje': '0.00', 'PagoIntereses': '0.00'})
+        self.assertGreater(Decimal(raiz.find('.//{*}Deducciones/{*}Salud').get('Deduccion')), 0, 'El pensionado sí paga salud')
+
     def test_el_documento_de_un_aprendiz_es_valido_con_basico_en_cero_y_el_apoyo(self):
         """H-F1-09 (doc 88, D1): el apoyo es el sueldo del contrato. El XML lleva ``Basico`` (obligatorio en el XSD) con los dias y SueldoTrabajado 0.00, y ``ApoyoSost`` con el valor; antes, con sueldo 0 y
         la novedad, salia sin ``Basico`` y no se podia generar. Practica y lectiva. La regla de negocio de la DIAN para SueldoTrabajado 0 NO esta verificada (habilitacion)."""
@@ -445,4 +460,7 @@ class TestDocumentoGenerarReal(TransactionCase):
             self.assertEqual((basico.get('DiasTrabajados'), basico.get('SueldoTrabajado')), ('30', '0.00'), nombre)
             self.assertEqual(Decimal(raiz.find('.//{*}Devengados/{*}ApoyoSost').text), Decimal(str(apoyo)).quantize(Decimal('0.01')), nombre)
             self.assertEqual(Decimal(raiz.find('.//{*}Trabajador').get('Sueldo')), Decimal(str(apoyo)).quantize(Decimal('0.01')), nombre)
+            if cotizante == '19':          # Q-81: a la lectiva no se le descuenta salud ni pensión; los dos nodos son obligatorios y van en cero
+                for nodo in ('Salud', 'FondoPension'):
+                    self.assertEqual(dict(raiz.find('.//{*}Deducciones/{*}%s' % nodo).attrib), {'Porcentaje': '0.00', 'Deduccion': '0.00'}, nodo)
 
