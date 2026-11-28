@@ -236,6 +236,8 @@ class TestDocumentoGenerarReal(TransactionCase):
             regla = self.env['hr.salary.rule'].create({
                 'name': 'Lista %s' % concepto, 'code': 'T_LISTA_%s' % concepto.upper(), 'sequence': 900 + orden, 'struct_id': estructura.id,
                 'category_id': self.env.ref('hr_payroll.ALW').id, 'condition_select': 'none', 'amount_select': 'fix', 'amount_fix': 0.0, 'l10n_co_ne_dian_concept': concepto})
+            if concepto == 'HuelgaLegal':
+                regla.quantity = '3'          # Q-30: en cero solo se informa si la regla fija sus días
             for recibo in recibos:
                 valor = (-1000.0 if regla.l10n_co_ne_is_deduction else 1000.0) - orden
                 if concepto == 'HuelgaLegal':
@@ -255,6 +257,26 @@ class TestDocumentoGenerarReal(TransactionCase):
         huelga.write({'amount': 0.0, 'total': 0.0})
         raiz = etree.fromstring(self._xml_valido(self._documento_de(recibo)))
         self.assertEqual([nodo.get('Cantidad') for nodo in raiz.iter('{*}HuelgaLegal')], ['3'])
+
+    def test_una_huelga_en_cero_solo_se_informa_si_la_regla_fija_sus_dias(self):
+        """Q-30: Odoo le pone cantidad 1 a toda regla; una regla en cero que no fija sus días no declara una huelga."""
+        estructura = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
+
+        def regla(codigo, secuencia, **calculo):
+            return self.env['hr.salary.rule'].create(dict({
+                'name': 'Huelga %s' % codigo, 'code': codigo, 'sequence': secuencia, 'struct_id': estructura.id, 'category_id': self.env.ref('hr_payroll.ALW').id,
+                'condition_select': 'none', 'l10n_co_ne_dian_concept': 'HuelgaLegal'}, **calculo))
+        fija = regla('T_HUELGA_FIJA', 901, amount_select='fix', amount_fix=0.0)
+        codigo = regla('T_HUELGA_CODIGO', 902, amount_select='code', amount_python_compute='result = 0.0          # result_qty = 5')
+        self.assertFalse(fija._ne_fija_su_cantidad() or codigo._ne_fija_su_cantidad())
+        recibo = self._recibos_de_un_empleado_nuevo(((1, 31),))
+        self.assertEqual(sorted(recibo.line_ids.filtered(lambda l: l.code.startswith('T_HUELGA')).mapped('quantity')), [1.0, 1.0], 'Premisa: dos líneas en cero con cantidad 1')
+        self.assertNotIn('HuelgasLegales', recibo._collect_payslip_data()['devengados'])
+        dias = regla('T_HUELGA_DIAS', 903, amount_select='code', amount_python_compute='result = 0.0\nresult_qty = 2.0')
+        self.assertTrue(dias._ne_fija_su_cantidad())
+        recibo.write({'state': 'verify'})
+        recibo.compute_sheet()
+        self.assertEqual([h['Cantidad'] for h in recibo._collect_payslip_data()['devengados']['HuelgasLegales']], ['2'])
 
     def test_el_reintegro_va_en_el_xml_valido_y_suma_en_los_totales(self):
         recibo = self._recibos_de_un_empleado_nuevo(((1, 31),))

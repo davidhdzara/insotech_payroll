@@ -17,6 +17,7 @@ Referencia: Anexo Técnico V1.0, secciones 6.2.12 (Devengados) y 6.2.13
 (Deducciones).
 """
 
+import ast
 import re
 
 from odoo import _, api, fields, models
@@ -294,6 +295,20 @@ class HrSalaryRule(models.Model):
             textos = (regla.condition_select == 'python' and regla.condition_python, regla.amount_select == 'code' and regla.amount_python_compute)
             if any(patron.search(texto) for texto in textos if texto):
                 return True
+        return False
+
+    def _ne_fija_su_cantidad(self):
+        """¿La regla pone ella misma la cantidad? En código Python, asignando ``result_qty``; en importe fijo o porcentaje, con una expresión de cantidad distinta de la de defecto (1). Sin eso Odoo le pone 1,
+        que no dice nada."""
+        self.ensure_one()
+        if self.amount_select == 'code':
+            try:
+                arbol = ast.parse(self.amount_python_compute or '')
+            except SyntaxError:
+                return False
+            return any(isinstance(nodo, ast.Name) and nodo.id == 'result_qty' and isinstance(nodo.ctx, ast.Store) for nodo in ast.walk(arbol))
+        if self.amount_select in ('fix', 'percentage'):
+            return (self.quantity or '').strip() not in ('', '1', '1.0')
         return False
 
     def _compute_ne_alimentada_por_novedad(self):
