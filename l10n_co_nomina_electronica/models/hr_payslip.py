@@ -1148,6 +1148,18 @@ class HrPayslip(models.Model):
         'daily': 1, 'weekly': 7, 'bi-weekly': 16, 'semi-monthly': 16, 'monthly': 31, 'bi-monthly': 62,
         'quarterly': 92, 'semi-annually': 184, 'annually': 366}
 
+    # ── H-F5-11: la novedad «Libranzas» no descuenta ──
+    def _ne_validar_novedad_libranza(self):
+        """La libranza se descuenta desde la asignación salarial (beneficiario y tope, Ley 1527/2012): ninguna regla del módulo lee la novedad «Libranzas», que ya no se ofrece. Un recibo que la traiga con valor se
+        detiene, en lugar de dejar creer hecho un descuento que no se aplica. No se detiene si una regla propia de la estructura sí la lee (ahí el descuento se aplica), ni un reembolso (devuelve lo ya confirmado)."""
+        for recibo in self._ne_solo_colombia().filtered(lambda r: not r.credit_note):
+            entradas = recibo.input_line_ids.filtered(lambda e: e.code == 'CO_LIBRANZAS' and not float_is_zero(e.amount, precision_digits=2))
+            if entradas and not recibo.struct_id.rule_ids._ne_alguna_lee_la_novedad('CO_LIBRANZAS'):
+                raise UserError(_(
+                    'El recibo «%(recibo)s» de %(empleado)s tiene la novedad «Libranzas» por %(valor)s, que no descuenta nada. Registre la libranza como asignación salarial del empleado (tipo «Libranza», con su '
+                    'beneficiario) y quite la novedad del recibo.', recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name,
+                    valor=format_amount(self.env, sum(entradas.mapped('amount')), recibo.company_id.currency_id)))
+
     def _ne_validar_duracion_periodo(self):
         """UserError si un recibo de la estructura general (compania colombiana) cubre mas dias que el maximo de la
         periodicidad de su contrato. La liquidacion, la prima y la bonificacion quedan fuera (su periodo es otro)."""
@@ -1176,6 +1188,7 @@ class HrPayslip(models.Model):
         # Cada recibo se calcula en el contexto de SU compania: los parametros (hr.rule.parameter,
         # por pais) y env.company salen de la compania del recibo, no de la activa en el selector.
         res = True
+        con_huella._ne_validar_novedad_libranza()       # H-F5-11
         con_huella._ne_liq_validar_nomina_posterior()   # P0: una nómina no vuelve a pagar días que una liquidación confirmada cerró
         con_huella._ne_liq_validar_mes()                # P0: la liquidación sabe qué días del mes están pagados, o no se calcula
         operacion = tuple(con_huella.ids)               # R-2, opción A: los recibos que se calculan juntos (el cierre suma los anteriores del mismo mes)
@@ -1717,6 +1730,7 @@ class HrPayslip(models.Model):
         temporal PRE-NOM al número del payslip en Odoo.
         """
         colombia = self._ne_solo_colombia()
+        colombia.filtered(lambda r: r.state == 'draft')._ne_validar_novedad_libranza()          # H-F5-11: también un recibo calculado antes de esta versión
         colombia._ne_validar_duracion_periodo()
         colombia._ne_validar_sin_solape()
         colombia._ne_validar_tramos_cubiertos()   # H-F1-10: ningun recibo incluye un cambio de la ficha y ningun tramo del periodo queda sin recibo

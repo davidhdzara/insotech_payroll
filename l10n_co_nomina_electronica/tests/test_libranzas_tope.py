@@ -149,6 +149,54 @@ class TestLibranzasNominaReal(TransactionCase):
     def _linea(self, slip, code):
         return slip.line_ids.filtered(lambda l: l.code == code)
 
+    def test_la_novedad_libranzas_no_se_ofrece_y_con_valor_detiene_el_recibo(self):
+        """H-F5-11: ninguna regla lee la novedad «Libranzas»; la libranza se descuenta desde la asignación salarial."""
+        tipo = self.env.ref('l10n_co_nomina_electronica.input_co_libranzas')
+        self.assertFalse(tipo.active)
+        self.assertFalse(self.env.ref('l10n_co_nomina_electronica.hr_salary_rule_co_libranzas').l10n_co_ne_alimentada_por_novedad, '«Conceptos de pago» no la ofrece')
+        self.assertFalse(self.env['hr.payslip.input.type'].search([('code', '=', 'CO_LIBRANZAS')]))
+        slip = self._payslip('NovedadLibranza')
+        slip.write({'input_line_ids': [(0, 0, {'input_type_id': tipo.id, 'amount': 200000.0})]})
+        with self.assertRaisesRegex(UserError, 'asignación salarial'):
+            slip.compute_sheet()
+        with self.assertRaisesRegex(UserError, 'asignación salarial'):
+            slip.action_payslip_done()
+        slip.input_line_ids.amount = 0.0          # sin valor no hay descuento que se pierda
+        slip.compute_sheet()
+        self.assertFalse(self._linea(slip, 'CO_LIBRANZAS'))
+
+    def test_una_regla_propia_que_lee_la_novedad_libranzas_sigue_descontando(self):
+        tipo = self.env.ref('l10n_co_nomina_electronica.input_co_libranzas')
+        regla = self.env['hr.salary.rule'].create({
+            'name': 'Libranza Propia', 'code': 'X_LIBRANZA_PROPIA', 'struct_id': self.structure.id, 'sequence': 119,
+            'category_id': self.env.ref('l10n_co_nomina_electronica.hr_salary_rule_category_deducciones').id,
+            'condition_select': 'python', 'condition_python': "result = 'CO_LIBRANZAS' in inputs and inputs['CO_LIBRANZAS'].amount > 0",
+            'amount_select': 'code', 'amount_python_compute': "result = -inputs['CO_LIBRANZAS'].amount"})
+        self.assertTrue(regla._ne_alguna_lee_la_novedad('CO_LIBRANZAS'))
+        self.assertFalse(regla._ne_alguna_lee_la_novedad('CO_LIBRAN'))
+        slip = self._payslip('ReglaPropia')
+        slip.write({'input_line_ids': [(0, 0, {'input_type_id': tipo.id, 'amount': 200000.0})]})
+        slip.compute_sheet()
+        self.assertAlmostEqual(self._linea(slip, 'X_LIBRANZA_PROPIA').total, -200000.0, delta=0.01)
+
+    def test_la_novedad_libranzas_se_reconoce_en_cualquier_expresion_de_la_regla(self):
+        """H-F5-11: una regla propia por porcentaje, con la cantidad tomada de la novedad o por «Otra entrada» también la lee (v19 no tiene condición por rango)."""
+        tipo = self.env.ref('l10n_co_nomina_electronica.input_co_libranzas')
+        base = {'struct_id': self.structure.id, 'sequence': 119, 'category_id': self.env.ref('l10n_co_nomina_electronica.hr_salary_rule_category_deducciones').id, 'condition_select': 'none'}
+        entrada = "inputs['CO_LIBRANZAS'].amount"
+        casos = {
+            'X_LIB_PCT': {'amount_select': 'percentage', 'amount_percentage': -100.0, 'amount_percentage_base': entrada},
+            'X_LIB_CANT': {'amount_select': 'fix', 'amount_fix': -1.0, 'quantity': entrada},
+            'X_LIB_ENTRADA': {'amount_select': 'input', 'amount_other_input_id': tipo.id},
+            'X_LIB_NADA': {'amount_select': 'fix', 'amount_fix': -1.0}}
+        reglas = {codigo: self.env['hr.salary.rule'].create(dict(base, name=codigo, code=codigo, **extra)) for codigo, extra in casos.items()}
+        self.assertEqual({codigo: regla._ne_alguna_lee_la_novedad('CO_LIBRANZAS') for codigo, regla in reglas.items()},
+                         {'X_LIB_PCT': True, 'X_LIB_CANT': True, 'X_LIB_ENTRADA': True, 'X_LIB_NADA': False})
+        slip = self._payslip('ReglaPorcentaje')
+        slip.write({'input_line_ids': [(0, 0, {'input_type_id': tipo.id, 'amount': 200000.0})]})
+        slip.compute_sheet()          # no se detiene: la novedad sí se descuenta
+        self.assertAlmostEqual(self._linea(slip, 'X_LIB_PCT').total, -200000.0, delta=0.01)
+
     def test_libranza_sin_embargo_calcula_la_nomina(self):
         slip = self._payslip('SoloLibranza')
         att = self._asignacion(slip, self.tipo_lib, 300000.0, self.entidad)

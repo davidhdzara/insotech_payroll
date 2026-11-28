@@ -17,6 +17,8 @@ Referencia: Anexo Técnico V1.0, secciones 6.2.12 (Devengados) y 6.2.13
 (Deducciones).
 """
 
+import re
+
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
@@ -280,6 +282,22 @@ class HrSalaryRule(models.Model):
         string='Se alimenta de una novedad', compute='_compute_ne_alimentada_por_novedad', search='_search_ne_alimentada_por_novedad',
         help='Verdadero si existe un tipo de novedad con el mismo código de esta regla: el usuario puede agregar ese concepto a mano en «Conceptos de pago» y el recibo lo '
              'calcula con la novedad. Calculado: no se marca.')
+
+    def _ne_alguna_lee_la_novedad(self, codigo):
+        """¿Alguna de estas reglas usa la novedad ``codigo``: por la «Otra entrada» nativa o porque alguna expresión de las que evalúa (condición, código, cantidad o base del porcentaje) la pide a ``inputs``?"""
+        patron = re.compile(r'''inputs\s*(\[|\.get\(\s*)['"]%s['"]''' % re.escape(codigo))
+        for regla in self:
+            if regla.condition_select == 'input' and regla.condition_other_input_id.code == codigo:
+                return True
+            if regla.amount_select == 'input' and regla.amount_other_input_id.code == codigo:
+                return True
+            textos = (
+                regla.condition_select == 'python' and regla.condition_python,
+                regla.amount_select == 'code' and regla.amount_python_compute, regla.amount_select in ('fix', 'percentage') and regla.quantity,
+                regla.amount_select == 'percentage' and regla.amount_percentage_base)
+            if any(patron.search(texto) for texto in textos if texto):
+                return True
+        return False
 
     def _compute_ne_alimentada_por_novedad(self):
         codigos = set(self.env['hr.payslip.input.type'].sudo().search([]).mapped('code'))
