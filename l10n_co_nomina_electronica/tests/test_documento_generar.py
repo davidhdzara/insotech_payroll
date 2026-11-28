@@ -223,6 +223,13 @@ class TestDocumentoGenerar(DocumentoFixture, TransactionCase):
         self._regenerar()
         self.assertEqual((self.doc.consecutive, self.secuencia.number_next_actual), ('NE00000015', 16))
 
+    def test_un_numero_con_un_envio_aceptado_no_se_conserva(self):
+        """Q-88: aunque el último envío de ese CUNE sea un rechazo, un número que la DIAN aceptó ya se consumió."""
+        rechazado = self._generar_y_rechazar()
+        self.assertTrue(self.doc._ne_numero_se_conserva(self.doc._ne_prefijo()), 'Premisa: solo con el rechazo se conserva')
+        self._intento('invoice_accepted', datetime(2026, 4, 1, 9, 0), identifier=rechazado.identifier, numero=rechazado.numero)
+        self.assertFalse(self.doc._ne_numero_se_conserva(self.doc._ne_prefijo()))
+
     def test_sin_veredicto_del_ultimo_envio_de_un_cune_el_numero_no_se_conserva(self):
         """Q-88: un fallo POSTERIOR al rechazo del mismo CUNE, o un fallo de otro CUNE, pudo haber llegado a la DIAN."""
         for nombre, otro_cune in (('rechazo y después fallo del mismo CUNE', False), ('fallo de otro CUNE', True)):

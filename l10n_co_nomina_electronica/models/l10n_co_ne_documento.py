@@ -1380,7 +1380,7 @@ class L10nCoNeDocumento(models.Model):
     def _ne_numero_se_conserva(self, prefijo):
         """¿El XML que se va a generar lleva el consecutivo que el documento ya tiene? David, 27-nov-2026 (anula D-a del doc 53 §23.15): el número solo se consume cuando la DIAN lo acepta. Se conserva si nunca
         viajó, o si el ÚLTIMO envío de cada CUNE con ese número fue un rechazo (un fallo de conexión seguido del rechazo del MISMO CUNE ya tiene veredicto; un fallo posterior al rechazo, o de otro CUNE, no),
-        ninguno recibió la regla 90 y no viajó en otro documento de la compañía. NO VERIFICADO que la DIAN admita repetirlo (Anexo V1.0,
+        ningún envío con ese número fue aceptado, ninguno recibió la regla 90 y no viajó en otro documento de la compañía. NO VERIFICADO que la DIAN admita repetirlo (Anexo V1.0,
         regla 90: «Solo se podrá transmitir una única vez el Número»): si contesta 90, ver ``_ne_dejar_por_conciliar``."""
         self.ensure_one()
         if not self.consecutive or not self.consecutive.startswith(prefijo):
@@ -1389,7 +1389,7 @@ class L10nCoNeDocumento(models.Model):
         if not envios:
             return True
         ultimos = {intento.identifier: intento for intento in envios.sorted(lambda i: (i.datetime or _dt.min, i.id))}
-        return (all(i.state == 'invoice_rejected' for i in ultimos.values()) and not any(i._ne_recibio_regla_90() for i in envios)
+        return (all(i.state == 'invoice_rejected' for i in ultimos.values()) and not any(i.state == 'invoice_accepted' or i._ne_recibio_regla_90() for i in envios)
                 and not self.company_id._ne_numero_en_otro(self.consecutive, documento=self))
 
     def action_generar_xml(self):

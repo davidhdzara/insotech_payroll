@@ -178,6 +178,23 @@ class TestLibranzasNominaReal(TransactionCase):
         slip.compute_sheet()
         self.assertAlmostEqual(self._linea(slip, 'X_LIBRANZA_PROPIA').total, -200000.0, delta=0.01)
 
+    def test_la_novedad_libranzas_se_reconoce_en_cualquier_expresion_de_la_regla(self):
+        """H-F5-11: una regla propia por porcentaje, por rango o con la cantidad tomada de la novedad también la lee."""
+        base = {'struct_id': self.structure.id, 'sequence': 119, 'category_id': self.env.ref('l10n_co_nomina_electronica.hr_salary_rule_category_deducciones').id, 'condition_select': 'none'}
+        entrada = "inputs['CO_LIBRANZAS'].amount"
+        casos = {
+            'X_LIB_PCT': {'amount_select': 'percentage', 'amount_percentage': -100.0, 'amount_percentage_base': entrada},
+            'X_LIB_CANT': {'amount_select': 'fix', 'amount_fix': -1.0, 'quantity': entrada},
+            'X_LIB_RANGO': {'condition_select': 'range', 'condition_range': entrada, 'condition_range_min': 1.0, 'condition_range_max': 1000000000.0, 'amount_select': 'fix', 'amount_fix': -1.0},
+            'X_LIB_NADA': {'amount_select': 'fix', 'amount_fix': -1.0}}
+        reglas = {codigo: self.env['hr.salary.rule'].create(dict(base, name=codigo, code=codigo, **extra)) for codigo, extra in casos.items()}
+        self.assertEqual({codigo: regla._ne_alguna_lee_la_novedad('CO_LIBRANZAS') for codigo, regla in reglas.items()},
+                         {'X_LIB_PCT': True, 'X_LIB_CANT': True, 'X_LIB_RANGO': True, 'X_LIB_NADA': False})
+        slip = self._payslip('ReglaPorcentaje')
+        slip.write({'input_line_ids': [(0, 0, {'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_libranzas').id, 'amount': 200000.0})]})
+        slip.compute_sheet()          # no se detiene: la novedad sí se descuenta
+        self.assertAlmostEqual(self._linea(slip, 'X_LIB_PCT').total, -200000.0, delta=0.01)
+
     def test_libranza_sin_embargo_calcula_la_nomina(self):
         slip = self._payslip('SoloLibranza')
         att = self._asignacion(slip, self.tipo_lib, 300000.0, self.entidad)

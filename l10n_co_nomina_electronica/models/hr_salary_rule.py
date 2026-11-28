@@ -17,7 +17,6 @@ Referencia: Anexo Técnico V1.0, secciones 6.2.12 (Devengados) y 6.2.13
 (Deducciones).
 """
 
-import ast
 import re
 
 from odoo import _, api, fields, models
@@ -285,30 +284,19 @@ class HrSalaryRule(models.Model):
              'calcula con la novedad. Calculado: no se marca.')
 
     def _ne_alguna_lee_la_novedad(self, codigo):
-        """¿Alguna de estas reglas usa la novedad ``codigo``: por la «Otra entrada» nativa o porque su Python la pide a ``inputs``?"""
+        """¿Alguna de estas reglas usa la novedad ``codigo``: por la «Otra entrada» nativa o porque alguna expresión de las que evalúa (condición, rango, código, cantidad o base del porcentaje) la pide a ``inputs``?"""
         patron = re.compile(r'''inputs\s*(\[|\.get\(\s*)['"]%s['"]''' % re.escape(codigo))
         for regla in self:
             if regla.condition_select == 'input' and regla.condition_other_input_id.code == codigo:
                 return True
             if regla.amount_select == 'input' and regla.amount_other_input_id.code == codigo:
                 return True
-            textos = (regla.condition_select == 'python' and regla.condition_python, regla.amount_select == 'code' and regla.amount_python_compute)
+            textos = (
+                regla.condition_select == 'python' and regla.condition_python, regla.condition_select == 'range' and regla.condition_range,
+                regla.amount_select == 'code' and regla.amount_python_compute, regla.amount_select in ('fix', 'percentage') and regla.quantity,
+                regla.amount_select == 'percentage' and regla.amount_percentage_base)
             if any(patron.search(texto) for texto in textos if texto):
                 return True
-        return False
-
-    def _ne_fija_su_cantidad(self):
-        """¿La regla pone ella misma la cantidad? En código Python, asignando ``result_qty``; en importe fijo o porcentaje, con una expresión de cantidad distinta de la de defecto (1). Sin eso Odoo le pone 1,
-        que no dice nada."""
-        self.ensure_one()
-        if self.amount_select == 'code':
-            try:
-                arbol = ast.parse(self.amount_python_compute or '')
-            except SyntaxError:
-                return False
-            return any(isinstance(nodo, ast.Name) and nodo.id == 'result_qty' and isinstance(nodo.ctx, ast.Store) for nodo in ast.walk(arbol))
-        if self.amount_select in ('fix', 'percentage'):
-            return (self.quantity or '').strip() not in ('', '1', '1.0')
         return False
 
     def _compute_ne_alimentada_por_novedad(self):
