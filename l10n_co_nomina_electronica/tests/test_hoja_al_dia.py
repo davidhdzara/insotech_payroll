@@ -221,7 +221,7 @@ class TestHojaAlDia(TransactionCase):
         recibo = self._recibo()
         self._hoja_vieja(recibo)
         mensaje = self._no_se_confirma(recibo)
-        for esperado in (recibo._ne_referencia(), recibo.employee_id.name, 'Calcular hoja', 'salario del contrato', 'ausencias'):
+        for esperado in (recibo._ne_referencia(), recibo.employee_id.name, 'Calcular hoja', 'el salario o la clase de riesgo ARL del contrato', 'ausencias'):
             self.assertIn(esperado, mensaje)
 
     def test_una_novedad_importada_no_se_paga_en_silencio(self):
