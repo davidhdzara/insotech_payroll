@@ -576,6 +576,26 @@ class TestCalculoDelSalario(TransactionCase):
         valores = {f.line_id.code: f.total for f in filas if f.line_id}
         self.assertAlmostEqual(valores['CO_IBC_SP'], valores['CO_SS_BASE_IBC'] + fila.total, delta=0.01)
 
+    def test_18_la_base_del_tope_del_40_sale_solo_con_salario_integral_y_pagos_pactados(self):
+        """H-F5-09: en salario ordinario repetiría la base salarial; en integral el tope se mide sobre el 100 % del salario y se cotiza sobre el 70 %."""
+        for integral, pactados, sale in ((True, 3000000.0, True), (True, 0.0, False), (False, 3000000.0, False)):
+            with self.subTest(integral=integral, pactados=pactados):
+                recibo = self._recibo(desde=date(2026, 9, 1), hasta=date(2026, 9, 30))
+                if integral:
+                    recibo.contract_id.write({'l10n_co_ne_integral_salary': True, 'wage': 25000000.0})
+                if pactados:
+                    self.env['hr.payslip.input'].create({
+                        'payslip_id': recibo.id, 'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_bonif_nosal').id, 'code': 'CO_BONIF_NOSAL', 'amount': pactados})
+                recibo.compute_sheet()
+                fila = self._filas(recibo).filtered(lambda f: not f.display_type and (f.name or '').startswith('Remuneración base del tope'))
+                self.assertEqual(len(fila), int(sale))
+                if sale:
+                    self.assertAlmostEqual(fila.total, self._linea(recibo, 'CO_IBC_REMUN').total, delta=0.01)
+                    self.assertGreater(fila.total, self._linea(recibo, 'CO_SS_BASE_IBC').total, 'El 100 % frente a la base que cotiza')
+                    self.assertFalse(fila.line_id, 'Informativa')
+                    filas = self._filas(recibo)
+                    self.assertEqual(filas[list(filas.ids).index(fila.id) + 1], self._fila_exceso(recibo), 'Antecede a la fila del exceso')
+
     def test_17_con_pactados_bajo_el_40_la_fila_se_muestra_en_cero(self):
         recibo = self._recibo(desde=date(2026, 9, 1), hasta=date(2026, 9, 30))
         self.env['hr.payslip.input'].create({
