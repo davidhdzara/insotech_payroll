@@ -19,11 +19,11 @@
                            string="Salario Integral"/>
                 </group>
             </xpath>
-            <!-- Q-47: en español Odoo rotula «Quincenal» dos opciones distintas de «Programar pago». El campo y sus rótulos son nativos y no se tocan: solo una ayuda en compañías colombianas -->
-            <field name="schedule_pay" position="after">
+            <!-- Q-47: en español Odoo rotula «Quincenal» dos opciones distintas de «Programar pago». El campo y sus rótulos son nativos: no se tocan ni se usan de ancla (regla del proyecto, test_salario_mes). La ayuda va después del bloque nativo del salario por hora, que sigue a «Programar pago» -->
+            <xpath expr="//div[@name='hourly_wage']" position="after">
                 <div name="l10n_co_ne_ayuda_dos_al_mes" colspan="2" class="text-muted" invisible="country_code != 'CO' or schedule_pay != 'semi-monthly'">Dos veces al mes. En la nómina electrónica se informa como Quincenal.</div>
                 <div name="l10n_co_ne_ayuda_cada_14_dias" colspan="2" class="text-muted" invisible="country_code != 'CO' or schedule_pay != 'bi-weekly'">Cada 14 días. En la nómina electrónica se informa como Catorcenal.</div>
-            </field>
+            </xpath>
             <xpath expr="//notebook" position="inside">
                 <page string="PILA" name="pila" invisible="country_code != 'CO'">
                     <group string="PILA - Cotización" name="pila_cotizacion">
