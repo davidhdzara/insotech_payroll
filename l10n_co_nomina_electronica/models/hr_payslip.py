@@ -2836,11 +2836,11 @@ class HrPayslip(models.Model):
         return devengados, deducciones
 
     def _group_lines_by_concept(self):
-        """Agrupa las líneas de nómina por concepto DIAN (omite total=0)."""
+        """Agrupa las líneas de nómina por concepto DIAN (omite total=0, salvo la huelga legal, que se informa solo con sus días)."""
         concept_lines = defaultdict(list)
         for line in self.line_ids:
             concept = line.salary_rule_id.l10n_co_ne_dian_concept
-            if concept and line.total != 0:
+            if concept and (line.total != 0 or (concept == 'HuelgaLegal' and line.quantity)):
                 concept_lines[concept].append(line)
         return concept_lines
 
@@ -4835,8 +4835,14 @@ class HrPayslip(models.Model):
                 'AuxilioNS': '%.2f' % sum(l.total for l in aux_ns),
             }]
 
-        # Huelga Legal
+        # Huelga Legal: el XML solo informa fechas y días (Anexo Técnico de Nómina V1.0, NIE143 a NIE145: no hay campo de valor)
         if 'HuelgaLegal' in concept_lines:
+            if not float_is_zero(sum(l.total for l in concept_lines['HuelgaLegal']), precision_digits=2):
+                raise UserError(_(
+                    'El recibo «%(recibo)s» de %(empleado)s tiene valor en «Huelga Legal» (%(reglas)s) y la nómina electrónica no tiene dónde informarlo: solo lleva las fechas y los días de la huelga (Anexo Técnico V1.0, '
+                    'NIE143 a NIE145). Deje en 0 el importe de la regla (su cantidad son los días de huelga y solo debe aplicar cuando los haya) y vuelva a calcular el recibo.',
+                    recibo=self.number or self.name, empleado=self.employee_id.name,
+                    reglas=', '.join(sorted({'«%s», código %s' % (l.salary_rule_id.name, l.salary_rule_id.code) for l in concept_lines['HuelgaLegal']}))))
             devengados['HuelgasLegales'] = [{
                 'FechaInicio': str(self.date_from),
                 'FechaFin': str(self.date_to),

@@ -238,9 +238,23 @@ class TestDocumentoGenerarReal(TransactionCase):
                 'category_id': self.env.ref('hr_payroll.ALW').id, 'condition_select': 'none', 'amount_select': 'fix', 'amount_fix': 0.0, 'l10n_co_ne_dian_concept': concepto})
             for recibo in recibos:
                 valor = (-1000.0 if regla.l10n_co_ne_is_deduction else 1000.0) - orden
+                if concepto == 'HuelgaLegal':
+                    valor = 0.0          # Q-30: la huelga se informa solo con días
                 self.env['hr.payslip.line'].create({
                     'slip_id': recibo.id, 'salary_rule_id': regla.id, 'code': regla.code, 'name': regla.name, 'contract_id': recibo.contract_id.id,
                     'employee_id': recibo.employee_id.id, 'sequence': regla.sequence, 'quantity': 1.0, 'rate': 100.0, 'amount': valor, 'total': valor})
+
+    def test_la_huelga_legal_con_valor_detiene_y_en_cero_informa_los_dias(self):
+        """Q-30 (Anexo Técnico V1.0, NIE143 a NIE145): el nodo de la huelga no tiene valor."""
+        recibo = self._recibos_de_un_empleado_nuevo(((1, 31),))
+        self._agregar_una_linea_por_concepto(recibo, ('HuelgaLegal',))
+        huelga = recibo.line_ids.filtered(lambda l: l.salary_rule_id.l10n_co_ne_dian_concept == 'HuelgaLegal')
+        huelga.write({'quantity': 3.0, 'amount': 50000.0, 'total': 150000.0})
+        with self.assertRaisesRegex(UserError, 'T_LISTA_HUELGALEGAL'):
+            recibo._collect_payslip_data()
+        huelga.write({'amount': 0.0, 'total': 0.0})
+        raiz = etree.fromstring(self._xml_valido(self._documento_de(recibo)))
+        self.assertEqual([nodo.get('Cantidad') for nodo in raiz.iter('{*}HuelgaLegal')], ['3'])
 
     def test_el_reintegro_va_en_el_xml_valido_y_suma_en_los_totales(self):
         recibo = self._recibos_de_un_empleado_nuevo(((1, 31),))
