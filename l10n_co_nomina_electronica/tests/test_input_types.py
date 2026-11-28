@@ -28,7 +28,7 @@ class TestInputTypes(TransactionCase):
         self.assertFalse(used - defined, 'faltan hr.payslip.input.type para: %s' % sorted(used - defined))
 
     def test_las_novedades_de_dias_y_valor_se_pueden_elegir_en_un_recibo(self):
-        for code in ('CO_VAC', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INC_COMUN', 'CO_COMISIONES', 'CO_LIBRANZAS'):
+        for code in ('CO_VAC', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INC_COMUN', 'CO_COMISIONES'):
             input_type = self.env['hr.payslip.input.type'].search([('code', '=', code)], limit=1)
             self.assertTrue(input_type, code)
             self.assertEqual(input_type.country_id.code, 'CO', code)

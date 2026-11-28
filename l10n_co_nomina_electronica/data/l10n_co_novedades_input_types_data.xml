@@ -117,6 +117,8 @@
             <field name="name">Libranzas</field>
             <field name="code">CO_LIBRANZAS</field>
             <field name="country_id" ref="base.co"/>
+            <!-- H-F5-11: ninguna regla lee esta novedad (la libranza se descuenta desde la asignación salarial): no se ofrece. En una base existente la archiva la migración 18.0.3.0.343. -->
+            <field name="active" eval="False"/>
         </record>
 
         <record id="input_co_lic_mat" model="hr.payslip.input.type">
