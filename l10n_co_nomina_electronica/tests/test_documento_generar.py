@@ -215,13 +215,33 @@ class TestDocumentoGenerar(DocumentoFixture, TransactionCase):
         self.assertIn('mismo CUNE', str(exc.exception))
         self.assertEqual((self.doc.cune, self.doc.xml_attachment_id, self.doc.state), (rechazado.identifier, adjunto, 'invoice_rejected'))
 
-    def test_un_numero_con_un_envio_fallido_antes_del_rechazo_toma_numero_nuevo(self):
-        """El rechazo del mismo CUNE ya es veredicto (antes el documento quedaba sin poder regenerarse), pero el número tuvo un envío fallido: no se vuelve a usar."""
+    def test_un_fallo_seguido_del_rechazo_del_mismo_cune_conserva_el_numero(self):
+        """Q-88: el rechazo del mismo CUNE es el veredicto de ese envío fallido, así que el número no se consumió."""
         self.doc.action_generar_xml()
         self._intento('invoice_sending_failed', datetime(2026, 4, 1, 9, 0), identifier=self.doc.cune, numero=self.doc.consecutive)
         self._intento('invoice_rejected', identifier=self.doc.cune, numero=self.doc.consecutive)
         self._regenerar()
-        self.assertEqual((self.doc.consecutive, self.secuencia.number_next_actual), ('NE00000016', 17))
+        self.assertEqual((self.doc.consecutive, self.secuencia.number_next_actual), ('NE00000015', 16))
+
+    def test_un_numero_con_un_envio_aceptado_no_se_conserva(self):
+        """Q-88: aunque el último envío de ese CUNE sea un rechazo, un número que la DIAN aceptó ya se consumió."""
+        rechazado = self._generar_y_rechazar()
+        self.assertTrue(self.doc._ne_numero_se_conserva(self.doc._ne_prefijo()), 'Premisa: solo con el rechazo se conserva')
+        self._intento('invoice_accepted', datetime(2026, 4, 1, 9, 0), identifier=rechazado.identifier, numero=rechazado.numero)
+        self.assertFalse(self.doc._ne_numero_se_conserva(self.doc._ne_prefijo()))
+
+    def test_sin_veredicto_del_ultimo_envio_de_un_cune_el_numero_no_se_conserva(self):
+        """Q-88: un fallo POSTERIOR al rechazo del mismo CUNE, o un fallo de otro CUNE, pudo haber llegado a la DIAN."""
+        for nombre, otro_cune in (('rechazo y después fallo del mismo CUNE', False), ('fallo de otro CUNE', True)):
+            with self.subTest(nombre):
+                self.doc = self._documento(date(2024, 3, 1))
+                self.doc._ne_validar()
+                rechazado = self._generar_y_rechazar(datetime(2026, 4, 1, 9, 0))
+                self.assertTrue(self.doc._ne_numero_se_conserva(self.doc._ne_prefijo()), 'Premisa: solo con el rechazo se conserva')
+                self._intento('invoice_sending_failed', identifier='x' * 96 if otro_cune else rechazado.identifier, numero=self.doc.consecutive)
+                self.assertFalse(self.doc._ne_numero_se_conserva(self.doc._ne_prefijo()))
+                with self.assertRaisesRegex(UserError, 'no se haya enviado'):
+                    self.doc.action_generar_xml()
 
     def test_un_numero_que_recibio_la_regla_90_toma_numero_nuevo(self):
         respuesta = {'status_code': '99', 'errors': ['Regla: 90, Rechazo: Documento procesado anteriormente.']}
