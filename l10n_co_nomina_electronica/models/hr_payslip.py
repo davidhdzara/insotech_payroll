@@ -1157,7 +1157,8 @@ class HrPayslip(models.Model):
             if entradas and not recibo.struct_id.rule_ids._ne_alguna_lee_la_novedad('CO_LIBRANZAS'):
                 raise UserError(_(
                     'El recibo «%(recibo)s» de %(empleado)s tiene la novedad «Libranzas» por %(valor)s, que no descuenta nada. Registre la libranza como asignación salarial del empleado (tipo «Libranza», con su '
-                    'beneficiario) y quite la novedad del recibo.', recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name,
+                    'beneficiario) y quite la novedad del recibo. Si la pone un ajuste salarial en curso de tipo «Libranzas», ciérrelo: quitarla del recibo no basta, porque el ajuste la vuelve a poner en los '
+                    'recibos nuevos.', recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name,
                     valor=format_amount(self.env, sum(entradas.mapped('amount')), recibo.company_id.currency_id)))
 
     def _ne_validar_duracion_periodo(self):

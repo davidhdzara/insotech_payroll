@@ -8,8 +8,11 @@ reales; la regla salarial completa se prueba al correr -u + suite en servidor.
 """
 
 from odoo.exceptions import UserError
+from odoo.modules.module import load_script
 from odoo.tests.common import TransactionCase, tagged
 from .common_version import crear_contrato
+
+_MIGRACION = 'odoo.upgrade.l10n_co_nomina_electronica.prueba_post_migrate_19_0_1_0_1'
 
 
 @tagged('post_install', '-at_install')
@@ -196,6 +199,32 @@ class TestLibranzasNominaReal(TransactionCase):
         slip.write({'input_line_ids': [(0, 0, {'input_type_id': tipo.id, 'amount': 200000.0})]})
         slip.compute_sheet()          # no se detiene: la novedad sí se descuenta
         self.assertAlmostEqual(self._linea(slip, 'X_LIB_PCT').total, -200000.0, delta=0.01)
+
+    def _migrar(self):
+        modulo = load_script('l10n_co_nomina_electronica/migrations/19.0.1.0.1/post-migrate.py', _MIGRACION)
+        modulo.migrate(self.env.cr, '19.0.1.0.0')
+        self.env.invalidate_all()
+
+    def test_la_migracion_no_archiva_la_novedad_libranzas_con_un_ajuste_en_curso(self):
+        """H-F5-11: el nativo no deja archivar un tipo con un ajuste salarial en curso: la migración no falla y la deja activa."""
+        tipo = self.env.ref('l10n_co_nomina_electronica.input_co_libranzas')
+        tipo.active = True          # como en una base que viene de 19.0.1.0.0
+        ajuste = self._asignacion(self._payslip('AjusteLibranzas'), tipo, 100000.0, self.entidad)
+        self.assertEqual(ajuste.state, 'open', 'Premisa: en curso')
+        with self.assertLogs(_MIGRACION, 'WARNING') as avisos:
+            self._migrar()
+        self.assertTrue(tipo.active)
+        self.assertIn('tiene 1 ajuste(s)', avisos.output[0])
+        ajuste.write({'state': 'close'})          # ya sin ajuste en curso, la misma migración la archiva
+        self._migrar()
+        self.assertFalse(tipo.active)
+
+    def test_la_migracion_archiva_la_novedad_libranzas_sin_ajustes(self):
+        tipo = self.env.ref('l10n_co_nomina_electronica.input_co_libranzas')
+        tipo.active = True
+        self.assertFalse(self.env['hr.salary.attachment'].search_count([('other_input_type_id', '=', tipo.id)]), 'Premisa: ningún ajuste de ese tipo')
+        self._migrar()
+        self.assertFalse(tipo.active)
 
     def test_libranza_sin_embargo_calcula_la_nomina(self):
         slip = self._payslip('SoloLibranza')
