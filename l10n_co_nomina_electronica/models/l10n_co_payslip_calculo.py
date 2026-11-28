@@ -144,12 +144,17 @@ class L10nCoPayslipCalculo(models.Model):
         """.299 (c): fila informativa del EXCESO DEL 40 % de los pagos no salariales pactados (Ley 1393/2010 art. 30) que pasa al IBC de salud, pensión y ARL,
         al final de «Bases». Solo si el recibo tiene pagos pactados (``CO_IBC_PACTADOS`` con valor); con 0 en el exceso se muestra igual: el auditor ve que se
         revisó el límite. No es una línea del recibo (``line_id`` vacío) y sale de la MISMA función que el IBC (``_ne_exceso_no_salarial``). Los códigos de las
-        dos bases son identificadores internos del módulo."""
+        dos bases son identificadores internos del módulo.
+        H-F5-09: con salario integral la antecede el total sobre el que se mide el 40 % (el salario al 100 %, no el 70 % que cotiza, más los pagos pactados), para que el exceso se pueda rehacer desde las dos filas;
+        en salario ordinario no se agrega."""
         por_codigo = {linea.code: linea.total for linea in recibo.line_ids.filtered(lambda l: l.code in ('CO_IBC_REMUN', 'CO_IBC_PACTADOS'))}
         pactados = por_codigo.get('CO_IBC_PACTADOS', 0.0)
         if not pactados:
             return []
-        exceso = recibo._ne_exceso_no_salarial(por_codigo.get('CO_IBC_REMUN', 0.0), pactados)
-        return [{
-            'slip_id': recibo.id, 'sequence': siguiente(), 'quantity': 1.0, 'rate': 100.0, 'amount': exceso, 'total': exceso,
-            'name': _('Exceso del 40 % de los pagos no salariales pactados (pasa al IBC)')}]
+        remuneracion = por_codigo.get('CO_IBC_REMUN', 0.0)
+        exceso = recibo._ne_exceso_no_salarial(remuneracion, pactados)
+
+        def fila(nombre, valor):
+            return {'slip_id': recibo.id, 'sequence': siguiente(), 'quantity': 1.0, 'rate': 100.0, 'amount': valor, 'total': valor, 'name': nombre}
+        base = [fila(_('Total de la remuneración sobre la que se mide el 40 % (salario integral al 100 % más pagos pactados)'), remuneracion + pactados)] if recibo.version_id.l10n_co_ne_integral_salary else []
+        return base + [fila(_('Exceso del 40 % de los pagos no salariales pactados (pasa al IBC)'), exceso)]

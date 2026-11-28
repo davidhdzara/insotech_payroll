@@ -580,6 +580,30 @@ class TestCalculoDelSalario(TransactionCase):
         valores = {f.line_id.code: f.total for f in filas if f.line_id}
         self.assertAlmostEqual(valores['CO_IBC_SP'], valores['CO_SS_BASE_IBC'] + fila.total, delta=0.01)
 
+    def test_18_la_base_del_tope_del_40_sale_solo_con_salario_integral_y_pagos_pactados(self):
+        """H-F5-09 (Ley 1393/2010 art. 30, «total de la remuneración»): en integral la fila presenta salario al 100 % más pactados, y el exceso sale de ella: pactados menos el 40 % de esa fila."""
+        for integral, pactados, sale in ((True, 20000000.0, True), (True, 0.0, False), (False, 3000000.0, False)):
+            with self.subTest(integral=integral, pactados=pactados):
+                recibo = self._recibo(desde=date(2026, 9, 1), hasta=date(2026, 9, 30))
+                if integral:
+                    recibo.version_id.write({'l10n_co_ne_integral_salary': True, 'wage': 25000000.0})
+                if pactados:
+                    self.env['hr.payslip.input'].create({
+                        'payslip_id': recibo.id, 'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_bonif_nosal').id, 'code': 'CO_BONIF_NOSAL', 'amount': pactados})
+                recibo.compute_sheet()
+                fila = self._filas(recibo).filtered(lambda f: not f.display_type and (f.name or '').startswith('Total de la remuneración sobre la que se mide'))
+                self.assertEqual(len(fila), int(sale))
+                if sale:
+                    pct = recibo._rule_parameter('l10n_co_pct_tope_no_salarial', recibo.date_from)
+                    exceso = self._fila_exceso(recibo)
+                    self.assertAlmostEqual(fila.total, self._linea(recibo, 'CO_IBC_REMUN').total + pactados, delta=0.01)
+                    self.assertGreater(exceso.total, 0.0, 'Premisa: hay exceso que rehacer')
+                    self.assertAlmostEqual(exceso.total, pactados - pct / 100.0 * fila.total, delta=0.01)
+                    self.assertGreater(fila.total - pactados, self._linea(recibo, 'CO_SS_BASE_IBC').total, 'El salario entra al 100 %, no al 70 % que cotiza')
+                    self.assertFalse(fila.line_id, 'Informativa')
+                    filas = self._filas(recibo)
+                    self.assertEqual(filas[list(filas.ids).index(fila.id) + 1], exceso, 'Antecede a la fila del exceso')
+
     def test_17_con_pactados_bajo_el_40_la_fila_se_muestra_en_cero(self):
         recibo = self._recibo(desde=date(2026, 9, 1), hasta=date(2026, 9, 30))
         self.env['hr.payslip.input'].create({
