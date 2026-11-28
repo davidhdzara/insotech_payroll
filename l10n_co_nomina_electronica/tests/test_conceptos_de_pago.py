@@ -200,10 +200,11 @@ class TestConceptosDePago(TransactionCase):
         self.assertFalse(tipo.get('optional'))
 
     def test_la_regla_se_alimenta_de_una_novedad_si_hay_un_tipo_con_su_mismo_codigo_y_la_estructura_general_es_uno_a_uno(self):
-        """Doc 74 §19: 38 de los 44 tipos tienen exactamente una regla de su mismo código en la estructura general; los otros 6 son de otras estructuras (liquidación y bonificación)
-        o de las asignaciones salariales y NO se ofrecen en la nómina general."""
+        """Doc 74 §19: cada tipo de novedad del módulo tiene exactamente una regla de su mismo código en la estructura general, salvo los de otras estructuras (liquidación y bonificación) o de las asignaciones
+        salariales, que NO se ofrecen en la nómina general."""
         Regla = self.env['hr.salary.rule']
-        tipos = self.env['hr.payslip.input.type'].search([])
+        propios = self.env['ir.model.data'].search([('module', '=', 'l10n_co_nomina_electronica'), ('model', '=', 'hr.payslip.input.type')]).mapped('res_id')
+        tipos = self.env['hr.payslip.input.type'].search([('id', 'in', propios)])          # H-F6-01: solo los del módulo; otras localizaciones instaladas traen sus tipos
         por_codigo = {}
         for tipo in tipos:
             por_codigo.setdefault(tipo.code, []).append(tipo)
@@ -217,7 +218,7 @@ class TestConceptosDePago(TransactionCase):
         self.assertTrue({'CO_LIQ_INDEMNIZ', 'CO_BON_VALOR', 'L10N_CO_EMBARGO_ALIMENTOS', 'L10N_CO_EMBARGO_CIVIL', 'L10N_CO_EMBARGO_COOPERATIVA', 'L10N_CO_LIBRANZA'} <= sin_regla,
                         'Los 6 tipos de otras estructuras o de las asignaciones no tienen regla en la general')
         ofrecidas = Regla.search([('struct_id', '=', self.general.id), ('l10n_co_ne_alimentada_por_novedad', '=', True)])
-        self.assertEqual(set(ofrecidas.mapped('code')), set(por_codigo) - sin_regla)
+        self.assertEqual(set(ofrecidas.mapped('code')) & set(por_codigo), set(por_codigo) - sin_regla)
         self.assertEqual(len(ofrecidas), len(set(ofrecidas.mapped('code'))), 'Una regla por código')
         no_ofrecidas = Regla.search([('struct_id', '=', self.general.id), ('l10n_co_ne_alimentada_por_novedad', '=', False)])
         self.assertFalse(set(no_ofrecidas.mapped('code')) & set(por_codigo))
