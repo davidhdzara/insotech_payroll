@@ -37,7 +37,7 @@ _TERCERO_ANTES = {
 }
 # Las reglas con el factor «2 × SMMLV» antes de .285 (doc 71a §5): código de regla de cada una. .303 (doc 78): CO_PROV_PRIMA y CO_PROV_CESANTIAS YA NO leen el tope: su base es lo
 # que paga la línea del auxilio (CO_AUX_TRANS, que sí lo lee), no el sueldo y el auxilio del contrato.
-_REGLAS_CON_TOPE = ('CO_AUX_TRANS', 'CO_PRIMA_BASE', 'CO_LIQ_PRIMA', 'CO_LIQ_CESANTIAS')
+_REGLAS_CON_TOPE = ('CO_AUX_TRANS', 'CO_PRIMA_BASE', 'CO_LIQ_PRIMA')          # Q-78: CO_LIQ_CESANTIAS toma la base, con su auxilio, de _ne_cesantias_datos (se comprueba en la misma prueba)
 _PARAMETRO_TOPE = 'l10n_co_aux_transporte_tope_smmlv'
 # Un literal 2 pegado a SMMLV: «... 'l10n_co_smmlv', fecha) * 2» o «(smmlv * 2)».
 _LITERAL_DOS = re.compile(r"l10n_co_smmlv'[^\n]*\)\s*\*\s*2\b|\bsmmlv\s*\*\s*2\b")
@@ -119,6 +119,9 @@ class TestE11Pieza1A(TransactionCase):
                     if not linea.strip().startswith('#'))                       # sin comentarios: solo el código que se ejecuta
                 self.assertIn(_PARAMETRO_TOPE, texto, '%s (%s)' % (codigo, regla.struct_id.name))
                 self.assertIsNone(_LITERAL_DOS.search(texto), '%s (%s) aún multiplica por 2' % (codigo, regla.struct_id.name))
+        metodo = inspect.getsource(type(self.env['hr.payslip'])._ne_cesantias_datos)
+        self.assertIn(_PARAMETRO_TOPE, metodo, 'La base de las cesantías (anuales y de la liquidación) lee el mismo tope')
+        self.assertIsNone(_LITERAL_DOS.search(metodo))
 
     def _provision(self, recibo, codigo):
         """.303: la provisión es lo que guarda la línea del recibo al calcular la hoja (la base sale de las líneas ya calculadas)."""

@@ -115,9 +115,9 @@ class TestE11Pieza2a(TransactionCase):
         self.assertFalse(self.env['hr.salary.rule'].default_get(['l10n_co_ne_ajustable']).get('l10n_co_ne_ajustable'),
                          'Una regla nueva NO es ajustable hasta que se marque')
 
-    def test_usan_conceptos_de_pago_la_general_la_prima_y_la_liquidacion(self):
+    def test_usan_conceptos_de_pago_la_general_la_prima_la_liquidacion_y_las_cesantias(self):
         con = self.env['hr.payroll.structure']
-        for xmlid in ('hr_payroll_structure_co_nomina', 'hr_payroll_structure_co_prima', 'hr_payroll_structure_co_liquidacion'):
+        for xmlid in ('hr_payroll_structure_co_nomina', 'hr_payroll_structure_co_prima', 'hr_payroll_structure_co_liquidacion', 'hr_payroll_structure_co_cesantias'):          # Q-78
             con |= self.env.ref('l10n_co_nomina_electronica.%s' % xmlid)
         for estructura in self._del_modulo('hr.payroll.structure'):
             self.assertEqual(estructura.l10n_co_ne_conceptos_de_pago, estructura in con, estructura.name)
@@ -155,7 +155,7 @@ class TestE11Pieza2a(TransactionCase):
         general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         otras = self._del_modulo('hr.salary.rule').filtered(lambda r: r.struct_id != general)
         self.assertTrue(otras)
-        self.assertEqual(sorted(otras.filtered('l10n_co_ne_ajustable').mapped('code')), ['CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES', 'CO_LIQ_PRIMA', 'CO_LIQ_VACACIONES', 'CO_PRIMA_VALOR'],
+        self.assertEqual(sorted(otras.filtered('l10n_co_ne_ajustable').mapped('code')), ['CO_CES_INT', 'CO_CES_VALOR', 'CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES', 'CO_LIQ_PRIMA', 'CO_LIQ_VACACIONES', 'CO_PRIMA_VALOR'],          # Q-78: las cesantías anuales y sus intereses, igual que en la liquidación
                          '.328 (pedido de David): en las demás estructuras solo son ajustables la prima, las cesantías, sus intereses y las vacaciones compensadas')
         self.assertFalse(otras.filtered('l10n_co_ne_unidad'))
 

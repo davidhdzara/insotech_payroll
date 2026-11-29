@@ -439,3 +439,16 @@ class TestCesantiasAnuales(TestRetefuenteMes):
                 self.assertGreaterEqual(locales['warning_count'], 1)
                 self.assertIn(recibo, self.env['hr.payslip'].search(locales['warning_action']['domain']))
 
+    def test_ajustar_las_cesantias_arrastra_intereses_ajuste_de_provision_y_listado(self):
+        contrato = self._trabajador()
+        self._meses(contrato, range(1, 13))
+        recibo = self._cesantias(contrato)
+        provisionado = self._provisionado(contrato, 'CO_PROV_CESANTIAS')
+        self.env['l10n.co.payslip.ajuste'].create({
+            'slip_id': recibo.id, 'salary_rule_id': self.anual.rule_ids.filtered(lambda r: r.code == 'CO_CES_VALOR').id, 'quantity': 360.0, 'rate': 100.0, 'amount': 10000.0})
+        recibo.compute_sheet()
+        self.assertAlmostEqual(self._total(recibo, 'CO_CES_VALOR'), 3600000.0, delta=1.0)
+        self.assertAlmostEqual(self._total(recibo, 'CO_CES_INT'), 3600000.0 * 0.12, delta=1.0)
+        self.assertAlmostEqual(self._total(recibo, 'CO_CES_AJUSTE'), 3600000.0 - provisionado, delta=0.01)
+        self.assertAlmostEqual(recibo.l10n_co_ne_ces_valor, 3600000.0, delta=1.0)
+

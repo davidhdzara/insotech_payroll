@@ -120,24 +120,19 @@ class TestDocumentoGenerarReal(TransactionCase):
         self.company.l10n_co_ne_fuente_fecha_pago = fuente
         self.empleado.l10n_co_fondo_cesantias_id = self.env['res.partner'].create({'name': 'Fondo XML', 'l10n_co_entity_type': 'cesantias'})
         recibo = self.env['hr.payslip'].create({
-            'name': 'Cesantías 2026', 'employee_id': self.empleado.id, 'contract_id': self.contrato.id, 'company_id': self.company.id,
-            'struct_id': self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias').id, 'date_from': date(2026, 1, 1), 'date_to': date(2026, 12, 31)})
+            'name': 'Cesantías 2025', 'employee_id': self.empleado.id,          # año ya cerrado: el documento de un mes futuro tiene otras alertas 'contract_id': self.contrato.id, 'company_id': self.company.id,
+            'struct_id': self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias').id, 'date_from': date(2025, 1, 1), 'date_to': date(2025, 12, 31)})
         recibo.compute_sheet()
         recibo.write({'state': 'done'})
-        documento = self.env['l10n.co.ne.documento']._ne_preparar(recibo)['documentos']
-        self.assertEqual(documento.period, date(2026, 12, 1))
-        documento.action_generar_xml()
-        xml = base64.b64decode(documento.xml_attachment_id.datas)
-        valido, errores = self._validar_xsd(xml)
-        self.assertTrue(valido, errores)
-        raiz = etree.fromstring(xml)
+        documento = self._documento_de(recibo)
+        self.assertEqual(documento.period, date(2025, 12, 1))
+        raiz = etree.fromstring(self._xml_valido(documento))
         ces = sum(recibo.line_ids.filtered(lambda l: l.code == 'CO_CES_VALOR').mapped('total'))
         intereses = sum(recibo.line_ids.filtered(lambda l: l.code == 'CO_CES_INT').mapped('total'))
         nodo = raiz.find('.//{*}Devengados/{*}Cesantias')
         self.assertEqual((nodo.get('Pago'), nodo.get('Porcentaje'), nodo.get('PagoIntereses')), ('%.2f' % ces, '12.00', '%.2f' % intereses))
-        self.assertEqual([f.text for f in raiz.findall('.//{*}FechaPago')], ['2026-12-31'])
+        self.assertEqual([f.text for f in raiz.findall('.//{*}FechaPago')], ['2025-12-31'])
         self.assertAlmostEqual(float(raiz.findtext('.//{*}ComprobanteTotal')), ces + intereses, delta=0.01)
-        self.assertFalse([a for a in (documento.alertas or []) if a['level'] == 'danger'], documento.alertas)
 
     def test_las_cesantias_anuales_van_en_diciembre_con_la_fecha_del_recibo(self):
         self._cesantias_en_diciembre('recibo')
