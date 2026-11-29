@@ -146,6 +146,8 @@ class TestReciboReportado(test_pago_anulado_documento.TestPagoAnuladoDocumento):
         self.soap.return_value = CONEXION
         self._cron()
         self.assertEqual(nota.state, 'invoice_sending_failed', 'Premisa')
+        nota.sending_data = False          # fuera de la cola sigue «abierta»: es la nota a la que antes se le sumaban recibos
+        self.assertEqual(doc._ne_nota_abierta(), nota, 'Premisa')
         self._a_abril(segundo)
         self.assertEqual(nota.recibo_xml_ids, primero | segundo)
         self.assertEqual(segundo._ne_documentos_que_lo_retienen(), doc | nota)
