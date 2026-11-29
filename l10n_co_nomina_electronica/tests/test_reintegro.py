@@ -4,8 +4,11 @@
 
 from datetime import date
 
+from lxml import etree
+
 from odoo.exceptions import UserError
 from odoo.tests.common import tagged
+from odoo.tools import file_path
 
 from .test_retefuente_mes import PREFIJO, MontajeRetencionMes
 
@@ -42,6 +45,19 @@ class TestReintegro(MontajeRetencionMes):
         con = self._liquidado(_AMBOS)
         self.assertEqual(self._otras_lineas(con), self._otras_lineas(base))
         self.assertAlmostEqual(self._total(con, 'CO_LIQ_NETO') - self._total(base, 'CO_LIQ_NETO'), 75000.0, delta=0.01)
+
+    def test_la_categoria_trae_su_pais_y_la_actualizacion_no_depende_de_la_compania_que_actualiza(self):
+        """Una categoría sin país toma el de la compañía del entorno y el nativo rechaza en ella reglas de otro país: el ``-u`` fallaría si lo corre una compañía no colombiana."""
+        colombia, mexico = self.env.ref('base.co'), self.env.ref('base.mx')
+        self.assertEqual(self.env.ref(PREFIJO + 'hr_salary_rule_category_reintegros').country_id, colombia)
+        datos = etree.parse(file_path('l10n_co_nomina_electronica/data/l10n_co_reintegro_data.xml'))
+        categorias = datos.findall('.//record[@model="hr.salary.rule.category"]')
+        self.assertTrue(categorias)
+        for registro in categorias:
+            self.assertEqual(registro.find('field[@name="country_id"]').get('ref'), 'base.co', registro.get('id'))
+        otra = self.env['res.company'].create({'name': 'Compañía de Otro País Reintegro', 'country_id': mexico.id})
+        sin_pais = self.env['hr.salary.rule.category'].with_company(otra).create({'name': 'Sin país', 'code': 'PRUEBA_PAIS'})
+        self.assertEqual(sin_pais.country_id, mexico, 'Premisa: sin declararlo, el país sale de la compañía de quien carga')
 
     def test_las_reglas_van_despues_de_los_devengados_y_sin_cuentas(self):
         bruto = self.env.ref(PREFIJO + 'hr_salary_rule_co_bruto')

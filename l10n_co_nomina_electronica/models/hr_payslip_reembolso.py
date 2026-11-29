@@ -8,7 +8,7 @@ detiene, con su salida.
 
 Protecciones: un recibo con un reembolso ligado sin cancelar no se elimina ni vuelve a borrador; con uno confirmado no se cancela si el reembolso no va en la operación; un reembolso solo se confirma sobre su recibo
 confirmado y sin otro reembolso. En v19 «Ajustar recibo > Corregir» hace el reembolso y un recibo nuevo del mismo periodo: el recibo anulado entero y sin pago no ocupa su periodo (se puede confirmar el corregido) y,
-mientras otro recibo lo ocupe, su reembolso no se cancela ni vuelve a borrador."""
+mientras otro recibo confirmado cruce el periodo de un recibo, su reembolso no se cancela ni vuelve a borrador (aunque el recibo figure pagado después: quedarían dos recibos del mismo periodo sin el contrario)."""
 
 from odoo import _, api, models
 from odoo.exceptions import UserError
@@ -97,19 +97,29 @@ class HrPayslipReembolso(models.Model):
             ('id', '!=', self.id), ('employee_id', '=', self.employee_id.id), ('company_id', '=', self.company_id.id), ('struct_id', '=', self.struct_id.id), ('state', 'in', _CONFIRMADOS),
             ('credit_note', '=', False), ('l10n_co_ne_is_adjustment', '=', False), ('date_from', '<=', self.date_to), ('date_to', '>=', self.date_from)]
 
+    def _ne_que_ocupan_su_periodo(self):
+        """Los recibos confirmados, no anulados, que cruzan el periodo de este."""
+        self.ensure_one()
+        return self.sudo().search(self._ne_dominio_de_solape()).filtered(lambda r: not r._ne_anulado_entero(self.browse()))
+
     def _ne_exigir_que_nadie_ocupe_su_periodo(self, van_juntos):
-        """``self``: recibos confirmados que van a dejar de estarlo. De ellos, el reembolso que libera el periodo de su recibo: si otro recibo confirmado ya lo ocupa (el corregido), primero ese."""
+        """``self``: recibos confirmados que van a dejar de estarlo. De ellos, un reembolso cuyo recibo sigue confirmado: mientras OTRO recibo confirmado cruce ese periodo, primero se resuelve ese (también si el
+        recibo original figura pagado después de corregirlo: sin su reembolso quedarían los dos)."""
         for reembolso in self._ne_solo_colombia().filtered(lambda r: r.credit_note and r.state in _CONFIRMADOS):
             original = reembolso.sudo().origin_payslip_id
-            if not original or original in van_juntos.sudo() or original.state not in _CONFIRMADOS or not original._ne_anulado_entero(self.browse()):
+            if not original or original in van_juntos.sudo() or original.state not in _CONFIRMADOS:
                 continue
-            otros = self.sudo().search(original._ne_dominio_de_solape()) - van_juntos.sudo()
-            otros = otros.filtered(lambda r: not r._ne_anulado_entero(self.browse()))
-            if otros:
-                raise UserError(_(
-                    'No se puede cancelar ni volver a borrador el reembolso %(reembolso)s de %(empleado)s: su recibo %(original)s volvería a ocupar el periodo %(desde)s a %(hasta)s, que ya ocupa %(otros)s. '
-                    'Cancele primero %(otros)s con su botón «Cancelar» (si figura pagado, antes «Sin pagar») y vuelva a intentarlo.', reembolso=reembolso._ne_recibos_con_id(), empleado=reembolso.employee_id.name,
-                    original=original._ne_recibos_con_id(), desde=original.date_from, hasta=original.date_to, otros=otros._ne_recibos_con_id()))
+            otros = original._ne_que_ocupan_su_periodo() - van_juntos.sudo()
+            if not otros:
+                continue
+            if original._ne_figura_pagado():
+                salida = original._ne_salidas_del_pago(reembolso)
+            else:
+                salida = reembolso._ne_en_este_orden(antes=otros._ne_pasos_para_liberar())
+            raise UserError(_(
+                'No se puede cancelar ni volver a borrador el reembolso %(reembolso)s de %(empleado)s: sin él, %(original)s y %(otros)s quedarían confirmados sobre el mismo periodo (%(desde)s a %(hasta)s). %(salida)s',
+                reembolso=reembolso._ne_recibos_con_id(), empleado=reembolso.employee_id.name, original=original._ne_recibos_con_id(), otros=otros._ne_recibos_con_id(), desde=original.date_from,
+                hasta=original.date_to, salida=salida))
 
     # ── un recibo reembolsado no se elimina ni vuelve a borrador ─────
     def _ne_reembolsos_que_lo_protegen(self, van_juntos=None):
@@ -185,9 +195,9 @@ class HrPayslipReembolso(models.Model):
     def _ne_recibos_con_id(self):
         return ', '.join('«%s» (id %s)' % (r._ne_referencia(), r.id) for r in self)
 
-    def _ne_en_este_orden(self, *despues):
-        """``self``: los reembolsos que estorban. La salida paso a paso, nombrándolos: «Sin pagar» (botón nativo) solo si alguno figura pagado, porque un recibo pagado no tiene «Cancelar»."""
-        pasos = []
+    def _ne_en_este_orden(self, *despues, antes=()):
+        """``self``: los reembolsos que estorban. La salida paso a paso, nombrándolos: «Sin pagar» (botón nativo) solo si alguno figura pagado, porque un recibo pagado no tiene «Cancelar». ``antes``: pasos previos."""
+        pasos = list(antes)
         pagados = self.filtered(lambda r: r.state == 'paid')
         if pagados:
             pasos.append(_('quite el pago de %s con su botón «Sin pagar»', pagados._ne_recibos_con_id()))
@@ -215,8 +225,8 @@ class HrPayslipReembolso(models.Model):
             'No se puede saber si el reembolso %(reembolsos)s de %(empleado)s (%(desde)s a %(hasta)s) anula %(recibo)s: no está ligado a ningún recibo original (se hizo a mano o antes de Odoo 19). %(salida)s',
             reembolsos=reembolsos._ne_recibos_con_id(), empleado=self.employee_id.name, desde=self.date_from, hasta=self.date_to, recibo=self._ne_recibos_con_id(), salida=reembolsos._ne_salida_de_la_duda())
 
-    def _ne_freno_por_pagado(self, reembolso):
-        """``self``: un recibo con su reembolso confirmado que figura pagado."""
+    def _ne_como_quitar_el_pago(self):
+        """``self``: un recibo que figura pagado. Lo que hay que deshacer para que deje de figurarlo, según la fuente de la fecha de pago de la compañía."""
         self.ensure_one()
         fuente = self.company_id.l10n_co_ne_fuente_fecha_pago
         quitar = []
@@ -228,8 +238,37 @@ class HrPayslipReembolso(models.Model):
             quitar.append(_('borre la fecha de pago del recibo («Fecha de pago»)'))
         if not quitar:          # neto 0 con fecha registrada a mano
             quitar.append(_('quite la fecha de pago registrada en el recibo'))
+        return _(' y ').join(quitar)
+
+    def _ne_pasos_para_liberar(self):
+        """``self``: recibos que ocupan un periodo que otro vuelve a ocupar. Un paso por cada uno; si figura pagado, antes se quita el pago."""
+        pasos = []
+        for recibo in self:
+            if recibo._ne_figura_pagado():
+                pasos.append(_('quite el pago de %(recibo)s (%(quitar)s) y cancélelo con su botón «Cancelar» (administrador de nómina)', recibo=recibo._ne_recibos_con_id(), quitar=recibo._ne_como_quitar_el_pago()))
+            else:
+                pasos.append(_('cancele %s con su botón «Cancelar» (administrador de nómina)', recibo._ne_recibos_con_id()))
+        return pasos
+
+    def _ne_salidas_del_pago(self, reembolsos, antes=()):
+        """``self``: un recibo con reembolso que figura pagado. Las dos salidas: no se pagó (quitar el pago: el reembolso se queda) o sí se pagó (la devolución va como «Reintegro»). Si otro recibo ya ocupa su
+        periodo, en la segunda salida va primero ese. ``antes``: otros pasos previos."""
+        self.ensure_one()
+        otros = self._ne_que_ocupan_su_periodo()
+        previos = list(antes) + otros._ne_pasos_para_liberar()
+        devolucion = _('registre la devolución como «Reintegro» (descuento, con orden escrita del trabajador) en el siguiente recibo')
+        if previos:
+            devolucion = _('%s; lo que le falte por pagar va como salario en un recibo posterior', devolucion)
+        quitar = self._ne_como_quitar_el_pago()
+        if otros:
+            quitar = _('%(quitar)s (%(otros)s y el reembolso se quedan como están)', quitar=quitar, otros=otros._ne_recibos_con_id())
         return _(
-            'El recibo %(recibo)s de %(empleado)s (%(desde)s a %(hasta)s) tiene el reembolso %(reembolso)s confirmado, pero figura pagado: no se saca del XML ni se envía. Si NO se pagó: %(quitar)s. '
-            'Si SÍ se pagó y el trabajador devuelve el dinero, el pago se reporta y la devolución va aparte. %(devolver)s',
-            recibo=self._ne_recibos_con_id(), empleado=self.employee_id.name, desde=self.date_from, hasta=self.date_to, reembolso=reembolso._ne_recibos_con_id(), quitar=_(' y ').join(quitar),
-            devolver=reembolso._ne_en_este_orden(_('registre la devolución como «Reintegro» (descuento, con orden escrita del trabajador) en el siguiente recibo'), _('genere o envíe el XML')))
+            'Si NO se pagó: %(quitar)s. Si SÍ se pagó y el trabajador devuelve el dinero, el pago se reporta y la devolución va aparte. %(devolver)s',
+            quitar=quitar, devolver=reembolsos._ne_en_este_orden(devolucion, _('genere o envíe el XML'), antes=previos))
+
+    def _ne_freno_por_pagado(self, reembolso):
+        """``self``: un recibo con su reembolso confirmado que figura pagado."""
+        self.ensure_one()
+        return _(
+            'El recibo %(recibo)s de %(empleado)s (%(desde)s a %(hasta)s) tiene el reembolso %(reembolso)s confirmado, pero figura pagado: no se saca del XML ni se envía. %(salidas)s',
+            recibo=self._ne_recibos_con_id(), empleado=self.employee_id.name, desde=self.date_from, hasta=self.date_to, reembolso=reembolso._ne_recibos_con_id(), salidas=self._ne_salidas_del_pago(reembolso))

@@ -1987,9 +1987,10 @@ class HrPayslip(models.Model):
                     slip=slip._ne_referencia(), desde=slip.date_from, hasta=slip.date_to,
                     otro=otro._ne_referencia(), o_desde=otro.date_from,
                     o_hasta=otro.date_to, employee=slip.employee_id.name)
-                if otro.sudo().related_payslip_ids.filtered(lambda r: r.credit_note and r.state != 'cancel') and otro.sudo()._ne_figura_pagado():
-                    mensaje = _('%(mensaje)s "%(otro)s" tiene reembolso pero figura pagado: si NO se pagó, quite su pago («Sin pagar»); si sí se pagó, la devolución va como «Reintegro» y lo que faltó por pagar es '
-                                'salario de un recibo posterior.', mensaje=mensaje, otro=otro._ne_referencia())
+                reembolsos = otro.sudo().related_payslip_ids.filtered(lambda r: r.credit_note and r.state != 'cancel')
+                if reembolsos and otro.sudo()._ne_figura_pagado():          # Q-96: las mismas salidas que da el freno del XML
+                    mensaje = _('%(mensaje)s %(otro)s tiene reembolso pero figura pagado. %(salidas)s', mensaje=mensaje, otro=otro._ne_recibos_con_id(),
+                                salidas=otro.sudo()._ne_salidas_del_pago(reembolsos, antes=[_('no confirme %s: cancélelo', slip._ne_recibos_con_id())]))
                 raise UserError(mensaje)
 
 

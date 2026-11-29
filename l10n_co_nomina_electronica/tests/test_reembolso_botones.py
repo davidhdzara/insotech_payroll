@@ -3,6 +3,7 @@
 """Q-96 (porte a v19 de v18 .341): un recibo con reembolso no se elimina ni vuelve a borrador (tampoco desde su lote), con el reembolso confirmado no se cancela, un reembolso solo se confirma sobre su recibo, y en
 Odoo 19 el recibo anulado entero y sin pago no ocupa su periodo («Corregir»), sin que su reembolso se pueda deshacer mientras otro recibo lo ocupe."""
 
+import logging
 from datetime import date
 
 from odoo.exceptions import UserError
@@ -12,6 +13,8 @@ from .common_documento import DocumentoFixture
 from .common_reembolso import linea, otro_recibo, reembolsar, reembolsos_de
 from .common_version import confirmar_a_mano
 from .test_retefuente_mes import PREFIJO, MontajeRetencionMes
+
+_logger = logging.getLogger(__name__)
 
 
 @tagged('post_install', '-at_install')
@@ -171,20 +174,64 @@ class TestReembolsoProtecciones(DocumentoFixture, TransactionCase):
         original = self._recibo()
         original.write({'state': 'paid', 'paid_date': date(2026, 3, 15)})
         reembolsar(original, quitar_pago=False)
-        self._falla(self._borrador_corregido(original)._ne_validar_sin_solape, 'el periodo se cruza', 'figura pagado', 'Sin pagar', 'Reintegro')
+        corregido = self._borrador_corregido(original)
+        self._falla(corregido._ne_validar_sin_solape, 'el periodo se cruza', 'figura pagado', 'Si NO se pagó: pulse «Sin pagar»', 'Reintegro', 'En este orden: 1) no confirme', 'id %s)' % corregido.id)
 
     def test_el_reembolso_no_se_deshace_mientras_otro_recibo_ocupe_el_periodo(self):
         original = self._recibo()
         reembolso = reembolsar(original)
         corregido = self._borrador_corregido(original)
         confirmar_a_mano(corregido)
-        textos = ('volvería a ocupar el periodo', 'id %s)' % corregido.id, 'Cancele primero')
+        textos = ('quedarían confirmados sobre el mismo periodo', 'id %s)' % corregido.id, 'En este orden: 1) cancele «')
         for camino in (reembolso.action_payslip_cancel, lambda: reembolso.write({'state': 'cancel'}), lambda: reembolso.write({'state': 'draft'})):
             self._falla(camino, *textos)
         self.assertEqual(reembolso.state, 'validated')
         corregido.action_payslip_cancel()
         reembolso.action_payslip_cancel()
         self.assertEqual((original.state, reembolso.state, corregido.state), ('validated', 'cancel', 'cancel'))
+
+    # ── el original se paga DESPUÉS de corregirlo ────────────────────
+    def _pagado_despues_de_corregir(self):
+        original = self._recibo()
+        reembolso = reembolsar(original)
+        corregido = self._borrador_corregido(original)
+        confirmar_a_mano(corregido)
+        original.write({'state': 'paid', 'paid_date': date(2026, 3, 15)})          # como «Marcar como pagado» desde su lote
+        return original, reembolso, corregido
+
+    def test_pagado_despues_de_corregir_el_reembolso_no_se_cancela_y_las_dos_salidas_terminan(self):
+        for se_pago in (False, True):
+            with self.subTest(se_pago=se_pago):
+                original, reembolso, corregido = self._pagado_despues_de_corregir()
+                salidas = ('Si NO se pagó: pulse «Sin pagar»', 'se quedan como están', 'Reintegro', 'lo que le falte por pagar va como salario')
+                self._falla(reembolso.action_payslip_cancel, 'quedarían confirmados sobre el mismo periodo', *salidas)
+                anulados, dudas = original._ne_reembolsos()
+                duda = ' '.join(dudas)
+                self.assertFalse(anulados)
+                for texto in salidas:
+                    self.assertIn(texto, duda)
+                self.assertRegex(duda, r'(?s)Si SÍ se pagó.*En este orden: 1\) cancele .*id %s\).*2\) cancele .*id %s\)' % (corregido.id, reembolso.id))          # primero, el otro recibo
+                if se_pago:
+                    corregido.action_payslip_cancel()
+                    reembolso.action_payslip_cancel()
+                    self.assertEqual((original | reembolso | corregido).mapped('state'), ['paid', 'cancel', 'cancel'])
+                    self.assertEqual(original._ne_reembolsos(), (original.browse(), []))
+                else:
+                    original.action_payslip_unpaid()
+                    self.assertEqual((original | corregido)._ne_reembolsos(), (original, []))
+                    self.assertEqual((original | reembolso | corregido).mapped('state'), ['validated', 'validated', 'validated'])
+
+    def test_con_un_reembolso_parcial_del_corregido_tambien_hay_salida(self):
+        original, reembolso, corregido = self._pagado_despues_de_corregir()
+        parcial = reembolsar(corregido, confirmar=False, quitar_pago=False)
+        parcial.line_ids.write({'amount': -100000.0, 'total': -100000.0})
+        confirmar_a_mano(parcial)
+        self._falla(parcial.action_payslip_cancel, 'quite el pago de', 'id %s)' % original.id)
+        original.action_payslip_unpaid()          # lo que dice el mensaje: con el original sin pago ya no ocupa el periodo
+        parcial.action_payslip_cancel()
+        corregido.action_payslip_cancel()
+        reembolso.action_payslip_cancel()
+        self.assertEqual((original | reembolso | corregido | parcial).mapped('state'), ['validated', 'cancel', 'cancel', 'cancel'])
 
     def test_el_reembolso_y_el_corregido_se_cancelan_juntos(self):
         original = self._recibo()
@@ -220,4 +267,31 @@ class TestReembolsoCorregirNativo(MontajeRetencionMes):
         self.assertEqual((original | corregido)._ne_reembolsos(), (original, []))
         with self.assertRaises(UserError) as error:
             reembolso.action_payslip_cancel()
-        self.assertIn('volvería a ocupar el periodo', error.exception.args[0])
+        self.assertIn('quedarían confirmados sobre el mismo periodo', error.exception.args[0])
+
+    # ── observación (sin arreglar; pedido del TL, 29-nov) ────────────
+    def _para_observar(self, desde, hasta, estructura, novedades=()):
+        contrato = self._contrato(periodicidad='monthly', tipo=self.env.ref(PREFIJO + 'hr_payroll_structure_type_co'))
+        self._procedimiento_2(contrato)
+        recibo = self._recibo(contrato, desde, hasta, estructura=estructura, novedades=novedades)
+        confirmar_a_mano(recibo)
+        return recibo, self.env['hr.payslip.correction.wizard'].create({'employee_id': contrato.employee_id.id, 'payslip_id': recibo.id})
+
+    def test_observacion_corregir_una_prima_se_detiene_porque_el_corregido_nace_como_nomina_general(self):
+        """El asistente nativo crea el corregido sin estructura y toma la del tipo (nómina general). De una prima sale una nómina general de seis meses: la detiene el tope de duración y no queda nada creado.
+        NO es el comportamiento deseado: registra lo que hace hoy."""
+        prima, asistente = self._para_observar(date(2026, 7, 1), date(2026, 12, 31), self.env.ref(PREFIJO + 'hr_payroll_structure_co_prima'))
+        with self.assertRaises(UserError) as error:
+            asistente.action_correct_payslips()
+        _logger.info('OBSERVACION Corregir una prima: se detiene con «%s»', error.exception.args[0])
+        self.assertIn('máximo 31 días', error.exception.args[0])
+        self.assertFalse(prima.related_payslip_ids)
+
+    def test_observacion_corregir_una_bonificacion_crea_el_corregido_como_nomina_general(self):
+        """Con un periodo corto no hay tope que lo detenga: el corregido de una bonificación nace como nómina general. NO es el comportamiento deseado: registra lo que hace hoy."""
+        bono, asistente = self._para_observar(date(2026, 9, 10), date(2026, 9, 10), self.bonificacion, novedades=(('CO_BON_VALOR', 1000000.0),))
+        asistente.action_correct_payslips()
+        corregido = bono.related_payslip_ids.filtered(lambda r: not r.credit_note)
+        _logger.info('OBSERVACION Corregir una bonificacion: estructura del corregido «%s», lineas %s', corregido.struct_id.name,
+                     [(l.code, l.total) for l in corregido.line_ids if l.total])
+        self.assertEqual((len(corregido), corregido.struct_id), (1, self.general))

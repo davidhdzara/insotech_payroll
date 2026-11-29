@@ -13,6 +13,8 @@
             <field name="name">Reintegros</field>
             <field name="code">DEV_REINT</field>
             <field name="parent_id" ref="hr_salary_rule_category_devengados"/>
+            <!-- v19: sin país, la categoría toma el de la compañía de quien actualiza y el nativo rechaza las reglas colombianas (``_check_category_country``): el -u fallaría. -->
+            <field name="country_id" ref="base.co"/>
             <field name="note">Devolución al trabajador de un descuento mal hecho en otro pago. Entra al neto; no es salario.</field>
             <field name="l10n_co_ne_seccion_concepto">devengados</field>
         </record>
