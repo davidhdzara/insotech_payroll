@@ -198,9 +198,12 @@ class TestProvisionesPeriodo(TransactionCase):
         devengado = {codigo: 1000.0 * (n + 1) for n, codigo in enumerate(sorted(_BASE_PRIMA_CESANTIAS))}
         real = self._directas(recibo, **devengado)
         divisor_prima = recibo._rule_parameter('l10n_co_divisor_prov_prima', recibo.date_from)
-        self.assertAlmostEqual(real['CO_PROV_PRIMA'], sum(devengado.values()) / divisor_prima, delta=0.005)
-        self.assertAlmostEqual(real['CO_PROV_CESANTIAS'], sum(devengado.values()) / divisor_prima, delta=0.005)
-        solo_vacaciones = sum(total for codigo, total in devengado.items() if codigo in _BASE_VACACIONES)
+        # CC-12: ``CO_BON_VALOR`` lleva las bases, pero es de la estructura de bonificaciones, que no provisiona: las provisiones de la general suman solo sus propias reglas, aunque el valor venga en el cálculo.
+        de_la_general = {codigo: total for codigo, total in devengado.items() if codigo != 'CO_BON_VALOR'}
+        self.assertEqual(len(de_la_general), len(devengado) - 1)
+        self.assertAlmostEqual(real['CO_PROV_PRIMA'], sum(de_la_general.values()) / divisor_prima, delta=0.005)
+        self.assertAlmostEqual(real['CO_PROV_CESANTIAS'], sum(de_la_general.values()) / divisor_prima, delta=0.005)
+        solo_vacaciones = sum(total for codigo, total in de_la_general.items() if codigo in _BASE_VACACIONES)
         self.assertAlmostEqual(real['CO_PROV_VACACIONES'], solo_vacaciones / 24.0, delta=0.005)
 
     def test_las_horas_extras_y_el_trabajo_en_dia_de_descanso_no_entran_a_vacaciones_art_192_pero_el_recargo_nocturno_ordinario_si(self):
