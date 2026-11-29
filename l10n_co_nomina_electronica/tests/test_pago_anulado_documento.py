@@ -284,6 +284,46 @@ class TestPagoAnuladoDocumento(DocumentoFixture, TransactionCase):
         nota.action_generar_xml()
         self.assertEqual(self._pagos_del_xml(nota), ['2026-03-15'])
 
+    def _dice_como_sale(self, accion, motivo):
+        with self.assertRaises(UserError) as error:
+            accion()
+        self.assertIn(motivo, str(error.exception))
+        self.assertIn('sale de la nota al cancelarlo', str(error.exception))
+
+    def test_la_nota_con_un_recibo_sin_fecha_de_pago_dice_como_sale_al_generar_y_al_encolar(self):
+        """Q-36, fuente «recibo»: la frase va con el motivo, también cuando la nota todavía no tiene XML."""
+        doc, (_primero, segundo) = self._listo()
+        self._aceptar(doc)
+        nota = doc.action_crear_ajuste('1')
+        segundo.action_payslip_unpaid()
+        self._dice_como_sale(nota.action_generar_xml, 'no tiene fecha de pago')
+        self._dice_como_sale(nota._ne_encolar, 'no tiene fecha de pago')
+        self.assertFalse(nota.consecutive or nota.xml_attachment_id or nota.is_being_sent)
+        segundo.write({'state': 'cancel'})
+        nota.action_generar_xml()
+        self.assertEqual(self._pagos_del_xml(nota), ['2026-03-15'])
+
+    def test_la_nota_con_pagos_de_contabilidad_dice_como_sale_un_recibo_sin_pago_al_generar_y_al_encolar(self):
+        """Q-36, fuente «Pagos de Contabilidad»: sin conciliación no se escribe en el recibo; lo dicen la generación y la cola."""
+        pagos = {}
+        self._patch(type(self.env['hr.payslip']), '_ne_fechas_pagos_contables', lambda s: list(pagos.get(s.id, [])))
+        self.company.l10n_co_ne_fuente_fecha_pago = 'contabilidad'
+        doc = self._documento(date(2024, 3, 1))
+        primero, segundo = doc.payslip_ids.sorted('date_to')
+        pagos.update({primero.id: [date(2026, 3, 15)], segundo.id: [date(2026, 3, 31)]})
+        doc._ne_validar()
+        doc.action_generar_xml()
+        self._aceptar(doc)
+        nota = doc.action_crear_ajuste('1')
+        nota._ne_validar()
+        nota.action_generar_xml()
+        pagos[segundo.id] = []
+        self._dice_como_sale(nota._ne_encolar, 'no tiene pagos conciliados')
+        self._dice_como_sale(nota.action_generar_xml, 'no tiene pagos conciliados')
+        with self.assertRaises(UserError) as error:          # el original no lleva la frase: no es una nota
+            doc._collect_documento_data()
+        self.assertNotIn('sale de la nota al cancelarlo', str(error.exception))
+
     def test_la_nota_eliminar_se_genera_y_se_envia_con_los_pagos_anulados_o_cancelados(self):
         doc, recibos = self._listo()
         self._aceptar(doc)
