@@ -471,8 +471,8 @@ class L10nCoNeDocumento(models.Model):
         nombres = []
         for documento in documentos:
             nombres.append('"%s" (%s)' % (documento.display_name, estados.get(documento.state) or sin_estado))
-        return _('El recibo "%(recibo)s" ya está en el documento %(documentos)s: no entra en otro mes mientras ese documento lo retenga. Con el documento aceptado, corríjalo con una nota de ajuste «Reemplazar» '
-                 '(sale sin él; si es su único recibo, «Eliminar»): queda libre cuando la DIAN la acepte.', recibo=slip.display_name, documentos=', '.join(nombres))
+        return _('El recibo "%(recibo)s" ya está en el documento %(documentos)s: no entra en otro mes mientras ese documento lo retenga. Con el documento aceptado, desde el documento original, corríjalo con una nota de ajuste «Reemplazar» '
+                 '(sale sin él; «Eliminar» solo si es su único recibo y la cadena no ha dejado fuera otro recibo): queda libre cuando la DIAN acepte la nota.', recibo=slip.display_name, documentos=', '.join(nombres))
 
     @api.model
     def _ne_recibos_en_otro_documento(self, company, employee, period):
@@ -1026,7 +1026,7 @@ class L10nCoNeDocumento(models.Model):
                 if otro_mes:
                     mensaje = _('La fecha de pago del recibo %(recibo)s ya no cae en el mes del documento.', recibo=slip.display_name)
                     if not self._ne_se_compone():
-                        mensaje = '%s %s' % (mensaje, _('Con el documento aceptado, corríjalo con una nota de ajuste «Reemplazar» (sale sin él; si es su único recibo, «Eliminar»): queda libre cuando la DIAN la acepte.'))
+                        mensaje = '%s %s' % (mensaje, _('Con el documento aceptado, desde el documento original, corríjalo con una nota de ajuste «Reemplazar» (sale sin él; «Eliminar» solo si es su único recibo y la cadena no ha dejado fuera otro recibo): queda libre cuando la DIAN acepte la nota.'))
                     alerta('recibo_otro_mes_%s' % slip.id, 'warning', mensaje)
         # Recibo pagado en el mes que no está en ningún documento y el original ya se transmitió (D-5): pide una nota.
         por_regenerar = self._ne_rechazado_por_regenerar()

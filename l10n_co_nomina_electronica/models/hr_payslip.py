@@ -1635,8 +1635,9 @@ class HrPayslip(models.Model):
             retienen = recibo._ne_documentos_que_lo_retienen() & recibo.sudo().l10n_co_ne_documento_id._ne_cadena()
             if retienen:
                 raise UserError(_(
-                    'El recibo «%(recibo)s» de %(empleado)s no puede cambiar de documento: está en %(documentos)s. Corríjalo con una nota de ajuste «Reemplazar» (sale sin él; si es su único recibo, «Eliminar»): queda libre '
-                    'cuando la DIAN la acepte.', recibo=recibo.display_name, empleado=recibo.employee_id.name, documentos=recibo._ne_texto_documentos(retienen)))
+                    'El recibo «%(recibo)s» de %(empleado)s no puede cambiar de documento: está en %(documentos)s. Con el documento aceptado, desde el documento original, corríjalo con una nota de ajuste «Reemplazar» '
+                    '(sale sin él; «Eliminar» solo si es su único recibo y la cadena no ha dejado fuera otro recibo): queda libre cuando la DIAN acepte la nota.',
+                    recibo=recibo.display_name, empleado=recibo.employee_id.name, documentos=recibo._ne_texto_documentos(retienen)))
 
     def _ne_exigir_que_ningun_documento_lo_retenga(self, que):
         detalle = []
