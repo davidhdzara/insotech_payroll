@@ -455,7 +455,7 @@ def _add_pago(parent: etree._Element, data: dict) -> None:
     """
     attribs = {
         'Forma': str(data.get('Forma', '1')),
-        'Metodo': str(data.get('Metodo', '1')),
+        'Metodo': str(data['Metodo']),          # Q-120: sin valor por defecto (1 es «Instrumento no definido»)
     }
     for campo in ('Banco', 'TipoCuenta', 'NumeroCuenta'):
         if data.get(campo):
@@ -1384,7 +1384,7 @@ def _get_pago_node(data: dict) -> dict:
     """Equivalente dict de _add_pago(). data = sub-dict 'pago'."""
     node = {
         'Forma': str(data.get('Forma', '1')),
-        'Metodo': str(data.get('Metodo', '1')),
+        'Metodo': str(data['Metodo']),          # Q-120: sin valor por defecto (1 es «Instrumento no definido»)
     }
     for campo in ('Banco', 'TipoCuenta', 'NumeroCuenta'):
         if data.get(campo):

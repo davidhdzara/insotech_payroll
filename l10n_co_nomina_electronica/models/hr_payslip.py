@@ -40,6 +40,7 @@ from odoo.tools.misc import format_amount, format_date
 
 from .hr_employee import (NE_EMPLEADO_GRUPO_AFILIACION, NE_EMPLEADO_PESTANA, NE_SUBTIPOS_TRABAJADOR_DIAN, NE_TIPOS_TRABAJADOR_DIAN,
                           NE_UBICACION_AJUSTES_PILA)
+from .res_company import NE_MEDIOS_CON_CUENTA, NE_MEDIOS_PAGO
 
 from ..services import (
     cune as cune_service,
@@ -2611,7 +2612,7 @@ class HrPayslip(models.Model):
 
 
     def _ne_validar_cuenta_transferencia(self):
-        """H-021 (2026-11-09): única validación de "Transferencia exige cuenta bancaria".
+        """H-021 (2026-11-09) y Q-120: única validación de «los medios que pagan a una cuenta (consignación y transferencias) exigen la cuenta bancaria».
 
         Antes era un @api.constrains en hr.employee que corría en cada guardado y le impedía
         guardar un empleado nuevo (el método por defecto es Transferencia). La cuenta solo
@@ -2621,13 +2622,13 @@ class HrPayslip(models.Model):
         self.ensure_one()
         employee = self.employee_id
         metodo = employee._ne_medio_pago()
-        if metodo == '1' and not employee.primary_bank_account_id:
+        if metodo in NE_MEDIOS_CON_CUENTA and not employee.primary_bank_account_id:
             raise UserError(_(
                 'El empleado %(employee)s no tiene una Cuenta Bancaria configurada '
                 '(Personal > Contacto privado > Cuentas bancarias) y el método de pago es '
-                'Transferencia Bancaria. Configure la cuenta o cambie el método de '
+                '«%(medio)s». Configure la cuenta o cambie el método de '
                 'pago antes de generar la nómina electrónica.',
-                employee=employee.name,
+                employee=employee.name, medio=dict(NE_MEDIOS_PAGO)[metodo],
             ))
 
     def _ne_pago(self):
@@ -2658,9 +2659,9 @@ class HrPayslip(models.Model):
 
         Metodo (l10n_co_ne_payment_method) se queda como el único campo propio de
         esta sección -- sin equivalente nativo verificado (no hay nada en
-        account.payment.method que mapee a los 3 códigos DIAN 1/2/10 de nómina).
+        account.payment.method que mapee a los códigos DIAN de la tabla 5.3.3.2).
 
-        Si el método es transferencia (código '1') y no hay primary_bank_account_id:
+        Si el método paga a una cuenta (Q-120: 42, 45 o 47) y no hay primary_bank_account_id:
         UserError explícito, nunca un Banco/NumeroCuenta vacíos enviados a la DIAN.
         """
         self.ensure_one()

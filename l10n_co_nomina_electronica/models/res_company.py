@@ -29,11 +29,16 @@ NE_CLASES_RIESGO = [
     ('4', 'IV - Riesgo Alto'),
     ('5', 'V - Riesgo Máximo'),
 ]
+# Q-120: Anexo Técnico V1.0, tabla 5.3.3.2 «Medios de Pago» (atributo Pago/@Metodo), con el nombre del anexo. El código 1 del anexo es «Instrumento no definido» y el 2 «Crédito ACH»: antes se usaban para
+# transferencia y cheque. NE_MEDIOS_CON_CUENTA: los que pagan a una cuenta bancaria del empleado.
 NE_MEDIOS_PAGO = [
-    ('1', 'Transferencia Bancaria'),
-    ('2', 'Cheque'),
     ('10', 'Efectivo'),
+    ('20', 'Cheque'),
+    ('42', 'Consignación bancaria'),
+    ('45', 'Transferencia Crédito Bancario'),
+    ('47', 'Transferencia Débito Bancaria'),
 ]
+NE_MEDIOS_CON_CUENTA = ('42', '45', '47')
 
 
 class ResCompany(models.Model):
