@@ -138,29 +138,28 @@ class TestConceptosDePago(TransactionCase):
         self.assertEqual(self.env['l10n.co.payslip.concepto']._fields['rate']._digits, 'Payroll Rate',
                          'El campo del modelo conserva su precisión: el cambio es solo de presentación')
 
-    def test_la_primera_columna_es_el_concepto_el_nombre_y_la_segunda_la_regla_editable_solo_en_la_fila_nueva(self):
-        """Presentación (22-nov, decisión del TL tras el re-test de QA; doc 74 §19): la PRIMERA columna es «Concepto» (el nombre de la fila: en los días, «Asistencia»; el
-        widget de secciones la necesita visible) y la SEGUNDA «Regla», el selector (Many2one), editable solo en la fila nueva y requerida allí, solo en las novedades, con el dominio
-        de la estructura del recibo, las reglas que se alimentan de una novedad y las secciones de devengados o deducciones; el tipo de novedad queda como columna INVISIBLE (lo leen la
-        edición y los cálculos)."""
+    def test_la_primera_columna_es_el_concepto_editable_solo_en_la_fila_nueva_y_la_segunda_la_descripcion(self):
+        """Q-75: la PRIMERA columna es «Concepto» (la regla, Many2one), editable solo en la fila nueva, requerida allí en las novedades, con el dominio de la estructura del recibo, las reglas que se alimentan de una novedad y las secciones de
+        devengados o deducciones; la SEGUNDA, «Descripción» (el nombre de la fila; el widget de secciones pinta en ella los títulos), vacía donde repetiría el concepto; el tipo de novedad queda como columna INVISIBLE."""
         vista = self.env['hr.payslip'].get_view(view_type='form')
         arch = etree.fromstring(vista['arch'].encode('utf-8') if isinstance(vista['arch'], str) else vista['arch'])
         columnas = arch.xpath("//field[@name='l10n_co_concepto_ids']//list/field")
         visibles = [c.get('name') for c in columnas if not c.get('column_invisible')]
-        self.assertEqual(visibles[:2], ['name', 'salary_rule_id'], '«Concepto» primero y «Regla» segunda')
-        self.assertLess(visibles.index('salary_rule_id'), visibles.index('cuenta'))
+        self.assertEqual(visibles[:2], ['salary_rule_id', 'name'], '«Concepto» primero y «Descripción» segunda')
+        self.assertLess(visibles.index('name'), visibles.index('cuenta'))
         nombre = self._columna('name')
-        self.assertEqual(nombre.get('string'), 'Concepto')
+        self.assertEqual(nombre.get('string'), 'Descripción')
         self.assertEqual(nombre.get('widget'), 'section_and_note_text')
         self.assertFalse(nombre.get('optional'), 'Siempre visible: el widget de secciones la necesita')
-        self.assertFalse(nombre.get('invisible'), 'También en las calculadas y en los días: es lo que se lee como concepto')
+        self.assertEqual(nombre.get('invisible'), 'descripcion_repetida', 'Vacía solo donde repetiría el concepto')
         self.assertIn('calculado', nombre.get('readonly'))
         self.assertIn('dias', nombre.get('readonly'))
         regla = self._columna('salary_rule_id')
-        self.assertEqual(regla.get('string'), 'Regla')
+        self.assertEqual(regla.get('string'), 'Concepto')
         self.assertEqual(regla.get('readonly'), 'id', 'Solo se elige en la fila nueva')
         self.assertIn('not id', regla.get('required'), 'Requerida en la fila nueva')
-        self.assertEqual(regla.get('invisible'), "origen != 'novedad'", 'Solo en las novedades: en las calculadas repetiría el nombre y en los días no hay regla')
+        self.assertFalse(regla.get('invisible'), 'Se ve en toda fila con regla')
+        self.assertFalse(regla.get('optional'))
         dominio = regla.get('domain')
         for texto in ('parent.struct_id', 'l10n_co_ne_alimentada_por_novedad', 'l10n_co_ne_seccion_concepto'):
             self.assertIn(texto, dominio)
@@ -168,6 +167,27 @@ class TestConceptosDePago(TransactionCase):
         tipo = self._columna('input_type_id')
         self.assertTrue(tipo.get('column_invisible'), 'La columna «Tipo de novedad» desaparece')
         self.assertFalse(tipo.get('optional'))
+
+    def test_la_descripcion_queda_vacia_si_repite_la_regla_en_el_idioma_del_usuario_o_en_el_del_empleado(self):
+        """Q-75: el nativo nombra la línea en el idioma del empleado; la fila calculada que se llama como su regla (en ese idioma o en el del usuario) no repite el nombre."""
+        self.env['res.lang']._activate_lang('fr_FR')
+        regla = self.env['hr.salary.rule'].search([('code', '=', 'CO_SALUD_EMP'), ('struct_id', '=', self.general.id)], limit=1)
+        en_ingles = regla.with_context(lang='en_US').name
+        en_frances = 'Santé de l’employé'
+        regla.with_context(lang='fr_FR').name = en_frances
+        recibo = self._recibo()
+        for del_empleado, del_usuario, nombre in (('fr_FR', 'en_US', en_frances), ('en_US', 'fr_FR', en_ingles)):
+            recibo.employee_id.lang = del_empleado
+            recibo.compute_sheet()
+            fila = self._fila(recibo, 'CO_SALUD_EMP')
+            self.assertEqual(fila.name, nombre, 'Premisa: la línea se nombra en el idioma del empleado')
+            self.assertTrue(fila.with_context(lang=del_usuario).descripcion_repetida, 'Empleado %s, usuario %s' % (del_empleado, del_usuario))
+        fila.with_context(ne_regenerar_conceptos=True).write({'name': 'Nombre propio'})
+        self.assertFalse(fila.descripcion_repetida, 'Un nombre distinto al de la regla se muestra')
+        self.assertFalse(any(recibo.l10n_co_concepto_ids.filtered('display_type').mapped('descripcion_repetida')), 'Los títulos y las notas se ven')
+        agregada = self.Concepto.create({'slip_id': recibo.id, 'salary_rule_id': self.env['hr.salary.rule'].search(
+            [('code', '=', 'CO_BONIF_NOSAL'), ('struct_id', '=', self.general.id)], limit=1).id, 'amount': 80000.0})
+        self.assertFalse(agregada.descripcion_repetida, 'En una novedad la descripción se edita: se ve')
 
     def test_la_regla_se_alimenta_de_una_novedad_si_hay_un_tipo_con_su_mismo_codigo_y_la_estructura_general_es_uno_a_uno(self):
         """Doc 74 §19: cada tipo de novedad del módulo tiene exactamente una regla de su mismo código en la estructura general, salvo los de otras estructuras (liquidación y bonificación) o de las asignaciones

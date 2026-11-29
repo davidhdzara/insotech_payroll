@@ -49,16 +49,15 @@
                             <field name="edita_cantidad" column_invisible="True"/>
                             <field name="edita_porcentaje" column_invisible="True"/>
                             <field name="edita_importe" column_invisible="True"/>
-                            <!-- Presentación (22-nov, decisión del TL tras el re-test de QA): la PRIMERA columna es «Concepto», el nombre de la fila (el de la regla en las calculadas y las
-                                 novedades, «Asistencia» en los días, el título de las secciones: el widget de secciones la necesita visible), como en el diseño de David. En una fila
-                                 nueva se llena sola al elegir la regla (``onchange``); en las calculadas y en los días es de solo lectura. -->
-                            <field name="name" string="Concepto" widget="section_and_note_text" readonly="origen in ('calculado', 'dias')"/>
-                            <!-- Selector de la regla (22-nov, diseño aprobado por el TL; doc 74 §19): segunda columna, «Regla» (Many2one), editable solo en la fila nueva
-                                 (``readonly="id"``) y requerida allí, con las reglas de la estructura del recibo que se alimentan de una novedad (mismo código que un tipo) y que van
-                                 en devengados o deducciones; elegirla deduce el tipo de novedad y el nombre (``onchange``). Solo en las novedades: en las calculadas y en los días
-                                 repetiría el nombre (o no hay regla). El tipo de novedad queda como columna invisible: la edición y los cálculos de «qué se puede editar» lo leen. -->
-                            <field name="salary_rule_id" string="Regla" readonly="id" required="not id and origen == 'novedad'" invisible="origen != 'novedad'" options="{'no_create': True, 'no_open': True}"
+                            <!-- Q-75: la PRIMERA columna es «Concepto», la regla de la fila (Many2one), editable solo en la fila nueva (``readonly="id"``) y requerida allí en las novedades, con las reglas de la estructura del recibo que se alimentan
+                                 de una novedad (mismo código que un tipo) y que van en devengados o deducciones; elegirla deduce el tipo de novedad y el nombre (``onchange``). Las filas de días no tienen regla. El tipo de novedad queda como columna
+                                 invisible: la edición y los cálculos de «qué se puede editar» lo leen. -->
+                            <field name="salary_rule_id" string="Concepto" readonly="id" required="not id and origen == 'novedad'" options="{'no_create': True, 'no_open': True}"
                                    domain="[('struct_id', '=', parent.struct_id), ('l10n_co_ne_alimentada_por_novedad', '=', True), ('category_id.l10n_co_ne_seccion_concepto', 'in', ['devengados', 'deducciones'])]"/>
+                            <!-- Q-75: la SEGUNDA es «Descripción», el nombre de la fila. En una calculada que se llama como su regla queda vacía (``descripcion_repetida``). El widget de secciones y notas pinta en esta columna los títulos y las notas,
+                                 a todo el ancho de la tabla. -->
+                            <field name="descripcion_repetida" column_invisible="True"/>
+                            <field name="name" string="Descripción" widget="section_and_note_text" readonly="origen in ('calculado', 'dias')" invisible="descripcion_repetida"/>
                             <field name="input_type_id" column_invisible="True"/>
                             <!-- Ajuste de David (22-nov): la cuenta contable de la regla, oculta por defecto aquí (visible en «Cálculo del salario»); solo informativa. -->
                             <field name="cuenta" optional="hide" readonly="1"/>

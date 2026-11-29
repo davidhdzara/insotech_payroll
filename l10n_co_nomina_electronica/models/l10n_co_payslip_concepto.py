@@ -60,6 +60,7 @@ class L10nCoPayslipConcepto(models.Model):
     edita_cantidad = fields.Boolean(compute='_compute_edita')
     edita_porcentaje = fields.Boolean(compute='_compute_edita')
     edita_importe = fields.Boolean(compute='_compute_edita')
+    descripcion_repetida = fields.Boolean(compute='_compute_descripcion_repetida')
 
     # ── qué se puede editar en cada fila ────────────────────────────────────────────────────────────────────────────────────────
     @api.depends('display_type', 'origen', 'slip_id.state', 'slip_id.l10n_co_ne_documento_state', 'salary_rule_id.l10n_co_ne_ajustable',
@@ -79,6 +80,19 @@ class L10nCoPayslipConcepto(models.Model):
                     cantidad = bool(fila.input_type_id.is_quantity)
                     importe = not cantidad
             fila.edita_cantidad, fila.edita_porcentaje, fila.edita_importe = cantidad, porcentaje, importe
+
+    @api.depends('display_type', 'origen', 'name', 'salary_rule_id', 'slip_id.employee_id')
+    @api.depends_context('lang')
+    def _compute_descripcion_repetida(self):
+        """Q-75: en una fila calculada que se llama como su regla, «Descripción» repetiría «Concepto» y la vista la deja vacía. El nativo nombra la línea en el idioma del empleado, así que el nombre se compara con el de la regla en ese idioma
+        y en el del usuario. Un nombre propio (el tipo de embargo) se muestra."""
+        for fila in self:
+            regla = fila.salary_rule_id
+            repetida = False
+            if regla and fila.origen == 'calculado' and not fila.display_type:
+                idiomas = {self.env.lang, fila.slip_id.employee_id.sudo().lang or self.env.lang}
+                repetida = any(fila.name == regla.with_context(lang=idioma).name for idioma in idiomas)
+            fila.descripcion_repetida = repetida
 
     @api.onchange('quantity', 'rate', 'amount')
     def _onchange_total(self):
