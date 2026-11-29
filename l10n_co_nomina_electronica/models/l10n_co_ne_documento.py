@@ -1057,6 +1057,9 @@ class L10nCoNeDocumento(models.Model):
             alerta('faltan_recibos', 'warning', _(
                 'Hay recibos del mes que no están en el documento (sin pagar, pagados en otro mes o sin fecha de pago): %(recibos)s.',
                 recibos=', '.join(faltan.mapped('display_name'))), confirmable=True)
+        sin_cesantias = self._ne_alerta_cesantias()          # Q-78
+        if sin_cesantias:
+            alerta('cesantias_sin_recibo', 'warning', sin_cesantias)
         # Mes en curso sin liquidación final pagada (D14: confirmación explícita del usuario, no bloqueo).
         hoy = fields.Date.context_today(self)
         liquidacion = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_liquidacion',
@@ -1080,6 +1083,27 @@ class L10nCoNeDocumento(models.Model):
         bloqueos = [a for a in alertas if a['level'] == 'danger']
         if not self.state or por_regenerar:
             self.etapa = 'draft' if bloqueos else 'ready'
+
+    def _ne_alerta_cesantias(self):
+        """Q-78: en diciembre se informan las cesantías del año: texto del aviso si un contrato del empleado vigente el 31 de diciembre las causa y no tiene su recibo anual confirmado; vacío si no aplica."""
+        self.ensure_one()
+        if not self.period or self.period.month != 12 or self.legacy or self.eliminado or self._ne_es_nota_eliminar():
+            return ''
+        inicio, fin = self.period.replace(month=1, day=1), self.period.replace(day=31)
+        Recibo = self.env['hr.payslip'].sudo()
+        contratos = self.env['hr.contract'].sudo().search([
+            ('employee_id', '=', self.employee_id.id), ('company_id', '=', self.company_id.id), ('state', 'in', ('open', 'close')), ('date_start', '<=', fin),
+            '|', ('date_end', '=', False), ('date_end', '>=', fin)]).filtered(lambda c: Recibo._ne_contrato_causa_cesantias(c, fin))
+        if not contratos:
+            return ''
+        anual = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias')
+        confirmados = Recibo.search([
+            ('contract_id', 'in', contratos.ids), ('struct_id', '=', anual.id), ('state', 'in', ('done', 'paid')), ('credit_note', '=', False),
+            ('date_to', '>=', inicio), ('date_to', '<=', fin)]).filtered(lambda r: not r._ne_rete_reembolsado(Recibo.browse()))
+        if not contratos - confirmados.contract_id:
+            return ''
+        return _('Falta el recibo de cesantías anuales de %(anio)s de %(empleado)s, que se informa en este documento: genérelo con la estructura «Cesantías Anuales» y confírmelo antes de transmitir diciembre; después solo entra con una nota de ajuste.',
+                 anio=self.period.year, empleado=self.employee_id.name)
 
     def _ne_alertas_segmento(self):
         """``[(clave, nivel, mensaje)]`` del mes partido en segmentos (H-F3-04, doc 98). Vacío mientras la compañía tenga la separación apagada y el documento sea el segmento 1."""

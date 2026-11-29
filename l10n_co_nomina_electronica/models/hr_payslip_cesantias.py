@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 from dateutil.relativedelta import relativedelta
 
-from odoo import models, _
+from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 from odoo.tools import float_is_zero
 
@@ -26,6 +26,56 @@ _CON_CUENTA_DE_DEBITO = ('CO_CES_INT',)
 class HrPayslipCesantias(models.Model):
     _inherit = 'hr.payslip'
 
+    # ── lo que se consigna (listado por fondo) ──
+    l10n_co_ne_ces_fondo_id = fields.Many2one('res.partner', string='Fondo de cesantías (al calcular)', compute='_compute_ne_consignacion', store=True,
+                                              help='Q-78: el fondo del empleado cuando se calculó el recibo anual; es el tercero al que se consigna.')
+    l10n_co_ne_ces_documento = fields.Char(string='Documento', related='employee_id.identification_id')
+    l10n_co_ne_ces_dias = fields.Float(string='Días de cesantías', compute='_compute_ne_consignacion', store=True)
+    l10n_co_ne_ces_base = fields.Monetary(string='Base de cesantías', compute='_compute_ne_consignacion', store=True)
+    l10n_co_ne_ces_valor = fields.Monetary(string='Cesantías a consignar', compute='_compute_ne_consignacion', store=True)
+
+    @api.depends('struct_id', 'line_ids.total', 'line_ids.quantity')
+    def _compute_ne_consignacion(self):
+        anual = self.env.ref(_ESTRUCTURA, raise_if_not_found=False)
+        for recibo in self:
+            lineas = recibo.line_ids.filtered(lambda l: l.code == 'CO_CES_VALOR') if anual and recibo.struct_id == anual else recibo.line_ids.browse()
+            valor, dias = sum(lineas.mapped('total')), sum(lineas.mapped('quantity'))
+            recibo.l10n_co_ne_ces_fondo_id = recibo.employee_id.l10n_co_fondo_cesantias_id if lineas else False
+            recibo.l10n_co_ne_ces_valor = valor
+            recibo.l10n_co_ne_ces_dias = dias
+            anio = recibo._rule_parameter('l10n_co_dias_anio_comercial', recibo._ne_fecha_parametros()) if lineas and dias else 0.0
+            recibo.l10n_co_ne_ces_base = valor / dias * anio if anio else 0.0
+
+    @api.model
+    def _ne_cesantias_confirmadas(self):
+        """Recibos anuales confirmados o pagados, no reembolsados y con cesantías, de las compañías activas."""
+        anual = self.env.ref(_ESTRUCTURA)
+        recibos = self.search([('struct_id', '=', anual.id), ('state', 'in', _CONFIRMADOS), ('credit_note', '=', False), ('company_id', 'in', self.env.companies.ids)])
+        return recibos.filtered(lambda r: not r._ne_rete_reembolsado(self.browse()) and not r.company_id.currency_id.is_zero(r.l10n_co_ne_ces_valor))
+
+    @api.model
+    def _ne_accion_consignacion_cesantias(self, recibos=None):
+        """El listado por fondo de lo que se consigna (menú Reportes Colombia y aviso del panel); se exporta con la exportación de la lista."""
+        recibos = self._ne_cesantias_confirmadas() if recibos is None else recibos
+        modulo = 'l10n_co_nomina_electronica.'
+        return {
+            'type': 'ir.actions.act_window', 'name': _('Consignación de cesantías'), 'res_model': 'hr.payslip', 'view_mode': 'list,form',
+            'views': [(self.env.ref(modulo + 'view_hr_payslip_consignacion_cesantias_list').id, 'list'), (False, 'form')],
+            'search_view_id': [self.env.ref(modulo + 'view_hr_payslip_consignacion_cesantias_search').id],
+            'domain': [('id', 'in', recibos.ids)], 'context': {'search_default_por_fondo': 1}}
+
+    @api.model
+    def _ne_cesantias_por_atender(self, hoy):
+        """``(intereses, consignar)`` para los avisos del panel de Nómina: recibos confirmados cuyos intereses no figuran pagados (se pagan en enero, Ley 50/1990 art. 99 num. 2) y recibos cuyo plazo de consignación al
+        fondo (parámetro ``l10n_co_cesantias_plazo_consignacion``: mes y día del año siguiente, num. 3) no ha vencido en ``hoy``. El sistema no registra la consignación: ese aviso se apaga al vencer el plazo."""
+        recibos = self._ne_cesantias_confirmadas()
+        intereses = recibos.filtered(lambda r: r.state == 'done' and any(l.total for l in r.line_ids if l.code == 'CO_CES_INT'))
+        consignar = self.browse()
+        if recibos:
+            mes, dia = self.env['hr.rule.parameter']._get_parameter_from_code('l10n_co_cesantias_plazo_consignacion', hoy)
+            consignar = recibos.filtered(lambda r: hoy <= date(r.date_to.year + 1, mes, dia))
+        return intereses, consignar
+
     # ── qué recibo es de cesantías ──
     def _ne_es_cesantias_anuales(self):
         self.ensure_one()
@@ -40,18 +90,23 @@ class HrPayslipCesantias(models.Model):
         return date(self.date_to.year, 12, 31)
 
     def _ne_causa_cesantias(self):
-        """¿El contrato causa cesantías aquí? No: salario integral (CST art. 132 num. 2), quien no causa prestaciones (aprendiz en etapa lectiva) y el contrato anterior a la Ley 50/1990 (régimen tradicional, que no
-        se liquida anualmente aquí)."""
+        """¿El contrato de este recibo causa cesantías anuales? (``_ne_contrato_causa_cesantias`` a la fecha de los parámetros del recibo)."""
         self.ensure_one()
-        contrato = self.contract_id
-        if not contrato or contrato.l10n_co_ne_integral_salary or not self._ne_regimen_cotizante()['causa_prestaciones']:
-            return False
-        return not self._ne_regimen_tradicional_de_cesantias()
+        return bool(self.contract_id) and self._ne_contrato_causa_cesantias(self.contract_id, self._ne_fecha_parametros())
 
-    def _ne_regimen_tradicional_de_cesantias(self):
-        self.ensure_one()
-        desde = self._rule_parameter('l10n_co_cesantias_ley50_desde', self._ne_fecha_parametros())
-        return bool(self.contract_id.date_start) and self.contract_id.date_start < date.fromisoformat(desde)
+    @api.model
+    def _ne_contrato_causa_cesantias(self, contrato, fecha):
+        """No causan cesantías anuales: salario integral (CST art. 132 num. 2), quien no causa prestaciones (aprendiz en etapa lectiva) y el contrato anterior a la Ley 50/1990 (régimen tradicional, que no se liquida
+        anualmente aquí)."""
+        if contrato.l10n_co_ne_integral_salary:
+            return False
+        regimen = self._ne_regimen_de(contrato.l10n_co_pila_tipo_cotizante or '', contrato.l10n_co_ne_contract_type or '', fecha, contrato.employee_id.name)
+        return regimen['causa_prestaciones'] and not self._ne_contrato_en_regimen_tradicional(contrato, fecha)
+
+    @api.model
+    def _ne_contrato_en_regimen_tradicional(self, contrato, fecha):
+        desde = self.env['hr.rule.parameter']._get_parameter_from_code('l10n_co_cesantias_ley50_desde', fecha)
+        return bool(contrato.date_start) and contrato.date_start < date.fromisoformat(desde)
 
     # ── la base única (CST art. 253) ──
     def _ne_fin_de_cesantias(self):
@@ -124,6 +179,18 @@ class HrPayslipCesantias(models.Model):
         return self.company_id.currency_id.round(result_rules[codigo_valor]['total'] - self._ne_cesantias_provisionadas(codigo_provision))
 
     # ── paradas ──
+    def _ne_validar_novedad_de_cesantias(self):
+        """La novedad «Cesantías» de la nómina general paga al empleado lo que se consigna al fondo: se detiene y remite a la estructura anual o a la liquidación. Solo el contrato anterior a la Ley 50 de 1990 (pagos parciales
+        autorizados del régimen tradicional) la sigue usando. Un reembolso no se detiene."""
+        general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
+        for recibo in self._ne_solo_colombia().filtered(lambda r: r.struct_id == general and not r.credit_note and r.contract_id):
+            entradas = recibo.input_line_ids.filtered(lambda e: e.code == 'CO_CESANTIAS' and not float_is_zero(e.amount, precision_digits=2))
+            if entradas and not self._ne_contrato_en_regimen_tradicional(recibo.contract_id, recibo._ne_fecha_parametros()):
+                raise UserError(_(
+                    'No se puede calcular ni confirmar «%(recibo)s» de %(empleado)s: tiene la novedad «%(novedad)s». Las cesantías no se pagan en la nómina (se pagarían al empleado): las del año se liquidan con la estructura '
+                    '«Cesantías Anuales», que las deja por pagar al fondo, y las del retiro, en la liquidación del contrato. Quite la novedad.',
+                    recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name, novedad=entradas[0].input_type_id.name))
+
     def _ne_validar_periodo_de_cesantias(self):
         """El recibo anual liquida un año completo: «Hasta» el 31 de diciembre del año de «Desde», y solo de un contrato que siga vigente ese día (el que termina antes se paga en la liquidación)."""
         for recibo in self.filtered(lambda r: r._ne_es_cesantias_anuales() and not r.credit_note and r.contract_id and r.date_from and r.date_to):
@@ -217,5 +284,6 @@ class HrPayslipCesantias(models.Model):
         datos = self._ne_cesantias_datos()
         huella = [round(datos['base'], 2)]
         if anual:
+            huella.append(self.employee_id.l10n_co_fondo_cesantias_id.id)          # el listado y el asiento llevan el mismo fondo
             huella += [round(self._ne_cesantias_provisionadas(codigo), 2) for codigo in ('CO_PROV_CESANTIAS', 'CO_PROV_INT_CES')]
         return huella

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Q-78: listado por fondo de las cesantías anuales confirmadas, para consignarlas (Ley 50/1990 art. 99). -->
+    <record id="view_hr_payslip_consignacion_cesantias_list" model="ir.ui.view">
+        <field name="name">hr.payslip.list.consignacion.cesantias</field>
+        <field name="model">hr.payslip</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list string="Consignación de cesantías" create="false" edit="false" delete="false">
+                <field name="l10n_co_ne_ces_fondo_id"/>
+                <field name="l10n_co_ne_ces_documento"/>
+                <field name="employee_id"/>
+                <field name="date_to" string="Liquidadas hasta"/>
+                <field name="l10n_co_ne_ces_dias"/>
+                <field name="l10n_co_ne_ces_base"/>
+                <field name="l10n_co_ne_ces_valor" sum="Total a consignar"/>
+                <field name="state"/>
+                <field name="company_id" groups="base.group_multi_company" optional="show"/>
+                <field name="currency_id" column_invisible="1"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_hr_payslip_consignacion_cesantias_search" model="ir.ui.view">
+        <field name="name">hr.payslip.search.consignacion.cesantias</field>
+        <field name="model">hr.payslip</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <search string="Consignación de cesantías">
+                <field name="employee_id"/>
+                <field name="l10n_co_ne_ces_fondo_id"/>
+                <filter name="liquidadas" string="Año liquidado" date="date_to"/>
+                <group expand="0" string="Agrupar por">
+                    <filter name="por_fondo" string="Fondo de cesantías" context="{'group_by': 'l10n_co_ne_ces_fondo_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_server_consignacion_cesantias" model="ir.actions.server">
+        <field name="name">Consignación de cesantías</field>
+        <field name="model_id" ref="hr_payroll.model_hr_payslip"/>
+        <field name="state">code</field>
+        <field name="code">action = model._ne_accion_consignacion_cesantias()</field>
+    </record>
+
+    <menuitem id="menu_l10n_co_consignacion_cesantias"
+              name="Consignación de cesantías"
+              parent="menu_l10n_co_nomina_reportes"
+              action="action_server_consignacion_cesantias"
+              sequence="25"
+              groups="hr_payroll.group_hr_payroll_user"/>
+</odoo>

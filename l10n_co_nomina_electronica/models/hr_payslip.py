@@ -1143,6 +1143,7 @@ class HrPayslip(models.Model):
         con_huella._ne_validar_novedad_de_ausencia()    # Q-112
         con_huella._ne_liq_validar_nomina_posterior()   # P0: una nómina no vuelve a pagar días que una liquidación confirmada cerró
         con_huella._ne_validar_nomina_tras_cesantias()  # Q-78
+        con_huella._ne_validar_novedad_de_cesantias()   # Q-78
         con_huella._ne_rete_validar_secuencias()        # R-2: nada de la base puede calcularse después de la retención
         con_huella._ne_rete_validar_pendientes()        # R-2: el recibo que retiene por el mes exige confirmados los que suman antes que él
         con_huella._ne_liq_validar_mes()                # P0: la liquidación sabe qué días del mes están pagados, o no se calcula
@@ -1951,6 +1952,7 @@ class HrPayslip(models.Model):
         colombia = self._ne_solo_colombia()
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_novedad_libranza()          # H-F5-11: también un recibo calculado antes de esta versión
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_novedad_de_ausencia()       # Q-112: ídem
+        colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_novedad_de_cesantias()       # Q-78: ídem
         colombia._ne_validar_duracion_periodo()
         colombia._ne_validar_sin_solape()
         colombia._ne_validar_cuenta_neto()

@@ -1729,4 +1729,17 @@ y no los liquida. De fábrica 1991-01-01: entrada en vigencia de la Ley 50 de 19
         <field name="rule_parameter_id" ref="rule_parameter_cesantias_ley50_desde"/>
         <field name="date_from" eval="datetime(2024, 1, 1).date()"/>
     </record>
+
+    <record id="rule_parameter_cesantias_plazo_consignacion" model="hr.rule.parameter">
+        <field name="name">Colombia: Plazo para Consignar las Cesantías (mes y día)</field>
+        <field name="code">l10n_co_cesantias_plazo_consignacion</field>
+        <field name="country_id" ref="base.co"/>
+        <field name="description" type="html"><p>Formato del dato: <code>(mes, día)</code> del año siguiente al que se liquida: el último día para consignar las cesantías al fondo. De fábrica <code>(2, 14)</code>: «antes del 15 de febrero» (Ley 50 de 1990
+art. 99, numeral 3). Hasta ese día el panel de Nómina avisa de las cesantías confirmadas por consignar.</p></field>
+    </record>
+    <record id="rule_parameter_cesantias_plazo_consignacion_v" model="hr.rule.parameter.value">
+        <field name="parameter_value">(2, 14)</field>
+        <field name="rule_parameter_id" ref="rule_parameter_cesantias_plazo_consignacion"/>
+        <field name="date_from" eval="datetime(2024, 1, 1).date()"/>
+    </record>
 </odoo>

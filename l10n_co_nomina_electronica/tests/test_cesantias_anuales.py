@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # Part of InSoTech. See LICENSE file for full copyright and licensing details.
-"""Q-78, entrega 1: cesantías anuales (Ley 50/1990 art. 99; CST art. 253) y el mismo método en la liquidación.
+"""Q-78: cesantías anuales (Ley 50/1990 art. 99; CST art. 253), el mismo método en la liquidación, el aviso del documento de diciembre, el listado para consignar, los avisos de plazo y la parada de la novedad.
 
 Valores a mano con año comercial de 360 días (compañía en «Mes de 30 días») y sueldo 4.000.000 (> 2 SMMLV de 2026: sin auxilio de transporte). Cesantías = base × días / 360; intereses = cesantías × 12 % × días / 360."""
 
@@ -10,6 +10,7 @@ from datetime import date
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests.common import tagged
+from odoo.tools.safe_eval import safe_eval
 from odoo.tools.misc import format_date
 
 from .test_retefuente_mes import TestRetefuenteMes
@@ -321,3 +322,120 @@ class TestCesantiasAnuales(TestRetefuenteMes):
         self.assertEqual(self.env['hr.employee']._fields['l10n_co_fondo_cesantias_id'].domain, [('l10n_co_entity_type', '=', 'cesantias')])
         self.assertEqual(self.anual.input_line_type_ids.mapped('code'), [_NOVEDAD])
         self.assertIn(_NOVEDAD, self.liquidacion.input_line_type_ids.mapped('code'))
+
+    # ── la novedad de la nómina general se detiene ──
+    def test_la_novedad_cesantias_de_la_nomina_general_se_detiene_y_remite(self):
+        contrato = self._trabajador()
+        with self.assertRaises(UserError) as error:
+            self._recibo(contrato, date(2026, 12, 1), date(2026, 12, 31), novedades=[('CO_CESANTIAS', 4000000.0)])
+        for texto in (contrato.employee_id.name, 'Cesantías Anuales', 'liquidación'):
+            self.assertIn(texto, error.exception.args[0])
+        recibo = self._mes(contrato, 11, hecho=False)
+        recibo.with_context(ne_sin_recalculo_hoja=True).write({'input_line_ids': [Command.create({
+            'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_cesantias').id, 'amount': 1000.0})]})
+        with self.assertRaisesRegex(UserError, 'Cesantías Anuales'):
+            recibo.action_payslip_done()
+
+    def test_el_contrato_anterior_a_la_ley_50_conserva_la_novedad_y_los_intereses_siguen(self):
+        antiguo = self._contrato(salario=_SUELDO, periodicidad='monthly', date_start=date(1989, 5, 2))
+        recibo = self._recibo(antiguo, date(2026, 9, 1), date(2026, 9, 30), novedades=[('CO_CESANTIAS', 1000000.0)])
+        self.assertEqual(self._total(recibo, 'CO_CESANTIAS'), 1000000.0)
+        actual = self._trabajador()
+        con_intereses = self._recibo(actual, date(2026, 9, 1), date(2026, 9, 30), novedades=[('CO_INT_CES', 50000.0)])
+        self.assertEqual(self._total(con_intereses, 'CO_INT_CES'), 50000.0)
+
+    # ── el documento de diciembre ──
+    def _documento(self, contrato, mes):
+        return self.env['l10n.co.ne.documento'].create({
+            'company_id': self.company.id, 'employee_id': contrato.employee_id.id, 'contract_id': contrato.id, 'period': date(2026, mes, 1)})
+
+    def test_el_documento_de_diciembre_avisa_si_falta_el_recibo_anual(self):
+        contrato = self._trabajador()
+        diciembre = self._documento(contrato, 12)
+        self.assertIn(contrato.employee_id.name, diciembre._ne_alerta_cesantias())
+        diciembre._ne_validar()
+        aviso = [a for a in diciembre.alertas if a['key'] == 'cesantias_sin_recibo']
+        self.assertEqual([(a['level'], bool(a.get('confirmable'))) for a in aviso], [('warning', False)])
+        self.assertFalse(self._documento(contrato, 11)._ne_alerta_cesantias())
+        self._meses(contrato, range(1, 13))
+        recibo = self._cesantias(contrato)
+        self.assertTrue(diciembre._ne_alerta_cesantias(), 'Calculado sin confirmar todavía falta')
+        self._hecho(recibo)
+        self.assertFalse(diciembre._ne_alerta_cesantias())
+
+    def test_no_avisa_a_quien_no_las_causa_ni_al_que_se_retiro_antes_del_31(self):
+        casos = (
+            ('integral', {'salario': 25000000.0, 'l10n_co_ne_integral_salary': True}), ('anterior', {'date_start': date(1989, 5, 2)}),
+            ('retirado', {'date_end': date(2026, 12, 15)}), ('ingresa después', {'date_start': date(2027, 1, 4)}))
+        for nombre, datos in casos:
+            with self.subTest(caso=nombre):
+                contrato = self._contrato(periodicidad='monthly', **datos)
+                self.assertEqual(self._documento(contrato, 12)._ne_alerta_cesantias(), '')
+
+    # ── consignación y plazos ──
+    def test_listado_por_fondo_con_documento_dias_base_y_valor(self):
+        otro_fondo = self.env['res.partner'].create({'name': 'Otro Fondo Q78', 'l10n_co_entity_type': 'cesantias'})
+        uno, dos = self._trabajador(), self._trabajador(date_start=date(2026, 7, 1))
+        uno.employee_id.identification_id = '80123456'
+        dos.employee_id.l10n_co_fondo_cesantias_id = otro_fondo
+        self._meses(uno, range(1, 13))
+        self._meses(dos, range(7, 13))
+        confirmados = self._hecho(self._cesantias(uno)) | self._hecho(self._cesantias(dos))
+        tercero = self._trabajador()
+        borrador = self._cesantias(tercero)
+        accion = self.env['hr.payslip']._ne_accion_consignacion_cesantias()
+        listados = self.env['hr.payslip'].search(accion['domain'])
+        self.assertEqual(listados & (confirmados | borrador), confirmados)
+        self.assertEqual(confirmados.mapped('l10n_co_ne_ces_fondo_id'), self.fondo | otro_fondo)
+        primero = confirmados.filtered(lambda r: r.contract_id == uno)
+        self.assertEqual((primero.l10n_co_ne_ces_documento, primero.l10n_co_ne_ces_dias), ('80123456', 360.0))
+        self.assertAlmostEqual(primero.l10n_co_ne_ces_base, _SUELDO, delta=1.0)
+        self.assertAlmostEqual(primero.l10n_co_ne_ces_valor, _SUELDO, delta=1.0)
+        vista = self.env['hr.payslip'].get_view(accion['views'][0][0], 'list')['arch']
+        self.assertIn('l10n_co_ne_ces_valor', vista)
+
+    def test_el_listado_conserva_el_fondo_con_que_se_calculo_y_pide_recalcular_si_cambia(self):
+        contrato = self._trabajador()
+        self._meses(contrato, range(1, 13))
+        recibo = self._cesantias(contrato)
+        huella = recibo._ne_huella_calculo()
+        contrato.employee_id.l10n_co_fondo_cesantias_id = self.env['res.partner'].create({'name': 'Fondo Nuevo Q78', 'l10n_co_entity_type': 'cesantias'})
+        self.assertNotEqual(recibo._ne_huella_calculo(), huella)
+        recibo.compute_sheet()
+        self.assertEqual(recibo.l10n_co_ne_ces_fondo_id.name, 'Fondo Nuevo Q78')
+
+    def test_avisos_de_intereses_y_de_consignacion_segun_la_fecha(self):
+        contrato = self._trabajador()
+        self._meses(contrato, range(1, 13))
+        recibo = self._hecho(self._cesantias(contrato))
+        Recibo = self.env['hr.payslip']
+
+        def atender(hoy):
+            intereses, consignar = Recibo._ne_cesantias_por_atender(hoy)
+            return recibo in intereses, recibo in consignar
+        self.assertEqual(atender(date(2026, 12, 31)), (True, True))
+        self.assertEqual(atender(date(2027, 2, 14)), (True, True))
+        self.assertEqual(atender(date(2027, 2, 15)), (True, False))
+        recibo.write({'state': 'paid'})
+        self.assertEqual(atender(date(2027, 1, 20)), (False, True))
+
+    def test_los_avisos_del_panel_se_evaluan_y_abren_el_listado(self):
+        contrato = self._trabajador()
+        self._meses(contrato, range(1, 13))
+        recibo = self._hecho(self._cesantias(contrato))
+
+        class FechaFija:
+            @staticmethod
+            def today():
+                return date(2027, 1, 10)
+
+            def __call__(self, *args):
+                return date(*args)
+
+        for xmlid in ('hr_payroll_dashboard_warning_co_cesantias_intereses', 'hr_payroll_dashboard_warning_co_cesantias_consignacion'):
+            with self.subTest(aviso=xmlid):
+                locales = {}
+                safe_eval(self.env.ref('l10n_co_nomina_electronica.%s' % xmlid).evaluation_code, {'self': self.env['hr.payslip'], 'date': FechaFija()}, locales, mode='exec', nocopy=True)
+                self.assertGreaterEqual(locales['warning_count'], 1)
+                self.assertIn(recibo, self.env['hr.payslip'].search(locales['warning_action']['domain']))
+

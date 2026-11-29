@@ -446,6 +446,7 @@ class TestDocumentoGenerarReal(TransactionCase):
         recibo.write({'state': 'verify'})
         recibo.employee_id.l10n_co_ne_worker_subtype = '01'          # pensionado por vejez activo
         recibo.contract_id.l10n_co_pila_subtipo_cotizante = '01'
+        recibo.contract_id.date_start = date(1990, 5, 2)          # Q-78: la novedad «Cesantías» solo queda para el contrato anterior a la Ley 50 (régimen tradicional)
         recibo.input_line_ids = [Command.create({'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_cesantias').id, 'amount': 800000.0})]
         recibo.compute_sheet()
         recibo.write({'state': 'paid', 'paid_date': date(2026, 3, 31)})
