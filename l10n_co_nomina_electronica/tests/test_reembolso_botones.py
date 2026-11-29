@@ -233,6 +233,29 @@ class TestReembolsoProtecciones(DocumentoFixture, TransactionCase):
         reembolso.action_payslip_cancel()
         self.assertEqual((original | reembolso | corregido | parcial).mapped('state'), ['validated', 'cancel', 'cancel', 'cancel'])
 
+    def test_los_pasos_no_piden_cancelar_un_recibo_con_su_reembolso_y_terminan_en_el_orden_que_dicen(self):
+        original, reembolso, corregido = self._pagado_despues_de_corregir()
+        parcial = reembolsar(corregido, confirmar=False, quitar_pago=False)
+        parcial.line_ids.write({'amount': -100000.0, 'total': -100000.0})
+        confirmar_a_mano(parcial)
+        with self.assertRaises(UserError) as error:          # el que ocupa tiene su reembolso exacto: basta quitar el pago
+            parcial.action_payslip_cancel()
+        texto = error.exception.args[0]
+        self.assertRegex(texto, r'(?s)En este orden: 1\) quite el pago de .*id %s\).*sin cancelarlo.*2\) cancele .*id %s\)' % (original.id, parcial.id))
+        self.assertNotIn('y cancélelo', texto)
+        with self.assertRaises(UserError) as error:          # el que ocupa tiene un reembolso parcial: la vuelta completa
+            reembolso.action_payslip_cancel()
+        texto = error.exception.args[0]
+        self.assertRegex(texto, r'(?s)En este orden: 1\) quite por ahora el pago de .*id %s\).*2\) cancele .*id %s\).*3\) cancele .*id %s\).*4\) si el pago de .*id %s\) era real.*5\) cancele .*id %s\)' % (
+            original.id, parcial.id, corregido.id, original.id, reembolso.id))
+        original.action_payslip_unpaid()          # 1
+        self._falla(original.action_payslip_cancel, 'No se puede cancelar', 'id %s)' % reembolso.id)          # por eso no se pide
+        parcial.action_payslip_cancel()          # 2
+        corregido.action_payslip_cancel()          # 3
+        original.write({'state': 'paid', 'paid_date': date(2026, 3, 15)})          # 4
+        reembolso.action_payslip_cancel()          # 5
+        self.assertEqual((original | reembolso | corregido | parcial).mapped('state'), ['paid', 'cancel', 'cancel', 'cancel'])
+
     def test_el_reembolso_y_el_corregido_se_cancelan_juntos(self):
         original = self._recibo()
         reembolso = reembolsar(original)

@@ -195,13 +195,18 @@ class HrPayslipReembolso(models.Model):
     def _ne_recibos_con_id(self):
         return ', '.join('«%s» (id %s)' % (r._ne_referencia(), r.id) for r in self)
 
-    def _ne_en_este_orden(self, *despues, antes=()):
-        """``self``: los reembolsos que estorban. La salida paso a paso, nombrándolos: «Sin pagar» (botón nativo) solo si alguno figura pagado, porque un recibo pagado no tiene «Cancelar». ``antes``: pasos previos."""
-        pasos = list(antes)
+    def _ne_pasos_para_cancelar(self):
+        """``self``: reembolsos que estorban. «Sin pagar» (botón nativo) solo si alguno figura pagado, porque un recibo pagado no tiene «Cancelar»."""
+        pasos = []
         pagados = self.filtered(lambda r: r.state == 'paid')
         if pagados:
             pasos.append(_('quite el pago de %s con su botón «Sin pagar»', pagados._ne_recibos_con_id()))
         pasos.append(_('cancele %s con su botón «Cancelar» (administrador de nómina)', self._ne_recibos_con_id()))
+        return pasos
+
+    def _ne_en_este_orden(self, *despues, antes=()):
+        """``self``: los reembolsos que estorban. La salida paso a paso, nombrándolos. ``antes``: pasos previos."""
+        pasos = list(antes) + self._ne_pasos_para_cancelar()
         return _('En este orden: %s', ' '.join('%s) %s.' % (numero, paso) for numero, paso in enumerate(pasos + list(despues), 1)))
 
     def _ne_salida_de_la_duda(self):
@@ -240,14 +245,42 @@ class HrPayslipReembolso(models.Model):
             quitar.append(_('quite la fecha de pago registrada en el recibo'))
         return _(' y ').join(quitar)
 
+    def _ne_reembolso_que_lo_anularia(self):
+        """El reembolso confirmado de este recibo si es exactamente uno con sus líneas en contrario (anula el recibo en cuanto no figure pagado); vacío si no tiene o los que tiene no lo anulan."""
+        self.ensure_one()
+        recibo = self.sudo()
+        reembolsos = recibo.related_payslip_ids.filtered(lambda r: r.credit_note and r.state in _CONFIRMADOS)
+        if len(reembolsos) == 1 and reembolsos._ne_huella_de_lineas(-1) == recibo._ne_huella_de_lineas():
+            return reembolsos
+        return reembolsos.browse()
+
     def _ne_pasos_para_liberar(self):
-        """``self``: recibos que ocupan un periodo que otro vuelve a ocupar. Un paso por cada uno; si figura pagado, antes se quita el pago."""
+        """``self``: recibos que ocupan un periodo que otro vuelve a ocupar. Los pasos para que dejen de ocuparlo, sin pedir ninguno que el módulo niegue (con un reembolso confirmado el recibo no se cancela):
+
+        sin reembolso confirmado se cancela (si figura pagado, antes se quita el pago); con su reembolso exacto solo ocupa porque figura pagado y basta quitar el pago; con reembolsos que no lo anulan, primero se
+        cancelan ellos y, mientras tanto, deja de figurar pagado el recibo ya devuelto que cruce su periodo (si no, tampoco se cancelan)."""
         pasos = []
         for recibo in self:
+            reembolsos = recibo.sudo().related_payslip_ids.filtered(lambda r: r.credit_note and r.state in _CONFIRMADOS).sorted('id')
+            exacto = recibo._ne_reembolso_que_lo_anularia()
+            if exacto:
+                pasos.append(_(
+                    'quite el pago de %(recibo)s (%(quitar)s) sin cancelarlo: con su reembolso %(reembolso)s queda anulado y deja de ocupar el periodo (si ese pago era real, regístrelo de nuevo solo cuando no quede otro '
+                    'recibo confirmado en ese periodo)', recibo=recibo._ne_recibos_con_id(), quitar=recibo._ne_como_quitar_el_pago(), reembolso=exacto._ne_recibos_con_id()))
+                continue
+            por_ahora = self.browse()
+            if reembolsos:
+                por_ahora = (recibo._ne_que_ocupan_su_periodo() - self.sudo()).filtered(lambda r: r._ne_reembolso_que_lo_anularia())
+                for otro in por_ahora:
+                    pasos.append(_('quite por ahora el pago de %(otro)s (%(quitar)s): mientras figure pagado no se cancela el reembolso de %(recibo)s', otro=otro._ne_recibos_con_id(), quitar=otro._ne_como_quitar_el_pago(),
+                                   recibo=recibo._ne_recibos_con_id()))
+                pasos += reembolsos._ne_pasos_para_cancelar()
             if recibo._ne_figura_pagado():
                 pasos.append(_('quite el pago de %(recibo)s (%(quitar)s) y cancélelo con su botón «Cancelar» (administrador de nómina)', recibo=recibo._ne_recibos_con_id(), quitar=recibo._ne_como_quitar_el_pago()))
             else:
                 pasos.append(_('cancele %s con su botón «Cancelar» (administrador de nómina)', recibo._ne_recibos_con_id()))
+            for otro in por_ahora:
+                pasos.append(_('si el pago de %s era real, regístrelo de nuevo', otro._ne_recibos_con_id()))
         return pasos
 
     def _ne_salidas_del_pago(self, reembolsos, antes=()):
