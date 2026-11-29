@@ -10,12 +10,13 @@ from datetime import date
 
 from odoo.tests.common import TransactionCase, tagged
 
-# (nombre, sueldo, pension voluntaria, AFC, dependientes) -> (retencion, exento vol+AFC, exceso del limite)  [valores a mano del doc 90 §5]
+# (nombre, sueldo, pension voluntaria, AFC, dependientes) -> (retencion, exento vol+AFC, exceso del limite)  [valores a mano: doc 90 §5, rehechos con Q-125]
+# Q-125: el fondo de solidaridad se resta con la pension (E.T. art. 55): 1 % de 8.000.000 y 12.000.000; 1,4 % de 30.000.000 (17,1 SMMLV). Antes: 103.449, 313.209 (exceso 1.944.000), 4.569.793 y 5.361.950.
 CASOS = (
-    ('Caso 1', 8000000.0, 0.0, 0.0, False, 103449.0, 0.0, 0.0),
-    ('Caso 2', 12000000.0, 2000000.0, 1600000.0, True, 313209.0, 3600000.0, 1944000.0),
-    ('Caso 3', 30000000.0, 3000000.0, 2000000.0, False, 4569793.0, 5000000.0, 2599525.0),
-    ('Caso 4', 30000000.0, 0.0, 0.0, False, 5361950.0, 0.0, 0.0),
+    ('Caso 1', 8000000.0, 0.0, 0.0, False, 92049.0, 0.0, 0.0),
+    ('Caso 2', 12000000.0, 2000000.0, 1600000.0, True, 299529.0, 3600000.0, 1962000.0),
+    ('Caso 3', 30000000.0, 3000000.0, 2000000.0, False, 4431193.0, 5000000.0, 2599525.0),
+    ('Caso 4', 30000000.0, 0.0, 0.0, False, 5223350.0, 0.0, 0.0),
 )
 
 
@@ -55,8 +56,12 @@ class TestRetefuenteReglaUnica(TransactionCase):
     def test_la_extraccion_no_cambia_la_retencion_en_los_4_casos(self):
         for nombre, sueldo, vol, afc, dependientes, retencion, exento, exceso in CASOS:
             empleado, contrato, recibo = self._recibo(nombre, sueldo, vol, afc, dependientes)
-            # lo que daba la copia de antes dentro de la regla: ingreso = IBC de pension = IBC de salud = sueldo en un periodo limpio
-            antes = self.config.compute_retefuente(empleado, sueldo, sueldo, sueldo, self.company, contract=contrato, payslip=recibo)
+            # lo que daba la copia de antes dentro de la regla: ingreso = IBC de pension = IBC de salud = sueldo en un periodo limpio; desde Q-125, con los aportes descontados (la pension incluye el fondo de solidaridad)
+            fondo = -self._total(recibo, 'CO_FSP')
+            self.assertGreater(fondo, 0.0, nombre)
+            antes = self.config.compute_retefuente(
+                empleado, sueldo, sueldo, sueldo, self.company, contract=contrato, payslip=recibo,
+                aporte_salud=-self._total(recibo, 'CO_SALUD_EMP'), aporte_pension=-self._total(recibo, 'CO_PENSION_EMP') + fondo)
             self.assertAlmostEqual(-self._total(recibo, 'CO_RETEFUENTE'), antes['retencion_pesos'], delta=0.01, msg=nombre)
             self.assertAlmostEqual(antes['retencion_pesos'], retencion, delta=1.0, msg=nombre)                      # y es el valor a mano
             self.assertAlmostEqual(self._total(recibo, 'CO_EXENTO_PENSION_AFC'), exento, delta=0.01, msg=nombre)    # el acumulador no cambia

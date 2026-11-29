@@ -194,9 +194,12 @@ class TestRetefuenteMes(TransactionCase):
 
     def test_las_comisiones_de_la_segunda_quincena_entran_en_el_mes(self):
         contrato = self._contrato()
-        self._hecho(self._primera(contrato))
+        primera = self._hecho(self._primera(contrato))
         segunda = self._segunda(contrato, novedades=[('CO_COMISIONES', 3000000.0)])
-        self.assertAlmostEqual(-self._total(segunda, 'CO_RETEFUENTE'), self._oraculo(segunda, 15000000.0, 15000000.0), delta=1.0)
+        aportes = self._aportes(primera, segunda)
+        # Q-125: la segunda quincena (9.000.000, sobre 4 SMMLV) paga fondo de solidaridad del 1 % = 90.000, que se resta con la pensión.
+        self.assertAlmostEqual(aportes['aporte_pension'], 15000000.0 * 0.04 + 90000.0, delta=1.0)
+        self.assertAlmostEqual(-self._total(segunda, 'CO_RETEFUENTE'), self._oraculo(segunda, 15000000.0, 15000000.0, **aportes), delta=1.0)
 
     def test_procedimiento_2_retiene_en_cada_recibo_sobre_sus_propios_pagos(self):
         contrato = self._contrato(l10n_co_ne_retention_procedure='2')
@@ -271,14 +274,14 @@ class TestRetefuenteMes(TransactionCase):
         uvt = self.env.ref('l10n_co_nomina_electronica.rule_parameter_uvt')
         self.env['hr.rule.parameter.value'].create({'rule_parameter_id': uvt.id, 'date_from': date(2027, 1, 1), 'parameter_value': '100000'})
         self.env['l10n.co.retefuente.uvt'].search([('year', '=', '2027')]).unlink()
-        # A mano con la UVT 2026 (52.374): de 12.000.000, menos salud y pensión (480.000 cada una) y el 25 %, queda una base de 8.280.000 = 158,0937 UVT; (158,0937 - 150) x 28 % + 10 = 12,2662 UVT, el 7,7589 %.
-        # Con una UVT de 100.000 la base serían 82,8 UVT: 0 %.
+        # A mano con la UVT 2026 (52.374): de 12.000.000, menos salud (480.000), pensión (480.000) y fondo de solidaridad (120.000, Q-125) y el 25 %, queda una base de 8.190.000 = 156,3753 UVT;
+        # (156,3753 - 150) x 28 % + 10 = 11,7851 UVT, el 7,5364 %. Con una UVT de 100.000 la base serían 81,9 UVT: 0 %.
         for hoy, inicio in (('2026-06-15', date(2026, 7, 1)), ('2026-12-10', date(2027, 1, 1))):
             with self.subTest(hoy=hoy):
                 with freeze_time(hoy):
                     contrato.action_calculate_retention_procedure2()
                 semestre = Semestres.search([('contract_id', '=', contrato.id), ('semester_start', '=', inicio)])
-                self.assertAlmostEqual(semestre.fixed_percentage, 7.7589, places=2)
+                self.assertAlmostEqual(semestre.fixed_percentage, 7.5364, places=2)
 
     def test_la_prima_en_procedimiento_2_usa_el_porcentaje_del_contrato(self):
         contrato = self._contrato(salario=20000000.0, l10n_co_ne_retention_procedure='2')
