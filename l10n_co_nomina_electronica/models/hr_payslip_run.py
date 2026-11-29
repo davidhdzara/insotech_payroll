@@ -102,8 +102,8 @@ class HrPayslipRun(models.Model):
         if afectados:
             raise UserError(_(
                 'No se puede devolver el lote a borrador: %(total)s recibo(s) tienen asiento contable o cuota de libranza ya aplicada, y desde el lote no se reversa ninguno de los dos. '
-                'Cancele esos recibos uno por uno (botón «Cancelar» del recibo; si está confirmado lo hace el administrador de nómina) y vuelva a intentarlo. Recibos: %(recibos)s.',
-                total=len(afectados), recibos=', '.join(afectados.mapped('display_name'))))
+                'Cancele esos recibos uno por uno (botón «Cancelar» del recibo; si está confirmado lo hace el administrador de nómina) y vuelva a intentarlo. %(permiso)s Recibos: %(recibos)s.',
+                total=len(afectados), permiso=afectados._ne_aviso_permiso_contable(), recibos=', '.join(afectados.mapped('display_name'))))
 
     def action_paid(self):
         if not self.env.context.get('ne_fecha_pago_definida'):

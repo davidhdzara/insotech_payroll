@@ -204,10 +204,14 @@ class HrPayslipReembolso(models.Model):
         pasos.append(_('cancele %s con su botón «Cancelar» (administrador de nómina)', self._ne_recibos_con_id()))
         return pasos
 
+    def _ne_aviso_permiso_contable(self):
+        """Quién puede «Cancelar» según el asiento. ``hr_payroll_account`` lo reversa con ``sudo``, pero Contabilidad revisa al usuario real antes de volver a borrador un asiento publicado (N1 del 29-nov)."""
+        return _('Si el asiento de un recibo que va a cancelar está publicado en un periodo sin bloquear, «Cancelar» exige además permiso de Contabilidad (rol «Contador»).')
+
     def _ne_en_este_orden(self, *despues, antes=()):
         """``self``: los reembolsos que estorban. La salida paso a paso, nombrándolos. ``antes``: pasos previos."""
         pasos = list(antes) + self._ne_pasos_para_cancelar()
-        return _('En este orden: %s', ' '.join('%s) %s.' % (numero, paso) for numero, paso in enumerate(pasos + list(despues), 1)))
+        return _('En este orden: %(pasos)s %(permiso)s', pasos=' '.join('%s) %s.' % (numero, paso) for numero, paso in enumerate(pasos + list(despues), 1)), permiso=self._ne_aviso_permiso_contable())
 
     def _ne_salida_de_la_duda(self):
         """``self``: los reembolsos de la duda. Lo que sí la destraba: sin ellos confirmados no hay nada que emparejar, y quien sabe qué se pagó cancela lo demás. Nunca se pide eliminar."""

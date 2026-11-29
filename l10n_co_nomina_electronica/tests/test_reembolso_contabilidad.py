@@ -3,13 +3,14 @@
 """Q-96 (porte a v19 de las pruebas contables de v18 .341): reembolsos con los botones reales sobre recibos calculados por las reglas y con su asiento (Procedimiento 2: así un recibo abierto del mes no frena el
 cálculo de otro). La salida que dan los mensajes (cancelar el reembolso) funciona con el asiento en borrador, publicado, pagado, conciliado o en un periodo bloqueado.
 
-Diferencia con v18 (nativo): ``hr_payroll_account`` v19 reversa el asiento al cancelar con ``sudo`` (``models/hr_payslip.py:38-41``), así que un administrador de nómina SIN Contabilidad también cancela: el asiento
-se elimina o, con el periodo bloqueado, se revierte. Decisión del TL del 29-nov: se deja como el nativo."""
+Nativo v19: ``hr_payroll_account`` reversa el asiento al cancelar con ``sudo`` (``models/hr_payslip.py:38-41``), pero Contabilidad revisa al usuario real antes de volver a borrador un asiento publicado: sin
+bloqueo hace falta además el rol «Contador» (``account.group_account_user``; visto en la N1 del host el 29-nov). Con el asiento en borrador o el periodo bloqueado (se revierte) basta el administrador de nómina.
+Decisión del TL del 29-nov: se deja como el nativo y los mensajes lo dicen."""
 
 from datetime import date
 
 from odoo import Command
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests.common import TransactionCase, tagged
 
 from .common_version import crear_empleado_con_contrato
@@ -44,7 +45,7 @@ class MontajeConAsiento(TransactionCase):
             return cls.env['res.users'].with_context(no_reset_password=True).create({
                 'name': login, 'login': login, 'email': '%s@ejemplo.test' % login, 'company_id': cls.company.id, 'company_ids': [(6, 0, [cls.company.id])],
                 'group_ids': [(6, 0, [cls.env.ref(grupo).id for grupo in ('base.group_user', 'hr_payroll.group_hr_payroll_manager') + grupos])]})
-        cls.administrador = usuario('ne_admin_reembolso', 'account.group_account_invoice')
+        cls.administrador = usuario('ne_admin_reembolso', 'account.group_account_invoice', 'account.group_account_user')
         cls.solo_nomina = usuario('ne_solo_nomina_reembolso')
         cls.n = 0
 
@@ -137,7 +138,7 @@ class TestReembolsoContabilidad(MontajeConAsiento):
                 self.company.sudo().fiscalyear_lock_date = False
 
     def test_un_administrador_de_nomina_sin_contabilidad_cancela_como_el_nativo_y_sigue_frenado_en_el_original(self):
-        for nombre, bloqueado in (('sin bloqueo: el asiento se elimina', False), ('periodo bloqueado: el asiento se revierte', True)):
+        for nombre, bloqueado in (('sin bloqueo: se lo niega el nativo y lo cancela quien además es contador', False), ('periodo bloqueado: el asiento se revierte', True)):
             with self.subTest(nombre):
                 recibo = self._confirmado(self._contrato())
                 recibo.move_id.action_post()
@@ -145,11 +146,16 @@ class TestReembolsoContabilidad(MontajeConAsiento):
                 reembolso = self._reembolsar(recibo)
                 asiento = reembolso.move_id
                 asiento.action_post()
-                self._falla(self._como(recibo, self.solo_nomina).action_payslip_cancel, 'No se puede cancelar', 'id %s)' % reembolso.id, '(administrador de nómina)')
+                self._falla(self._como(recibo, self.solo_nomina).action_payslip_cancel, 'No se puede cancelar', 'id %s)' % reembolso.id, '(administrador de nómina)', 'permiso de Contabilidad (rol «Contador»)')
                 self.assertEqual((recibo.state, recibo.move_id.state), ('validated', 'posted'))
                 if bloqueado:
                     self.company.sudo().fiscalyear_lock_date = date(2026, 5, 31)
-                self._como(reembolso, self.solo_nomina).action_payslip_cancel()
+                    self._como(reembolso, self.solo_nomina).action_payslip_cancel()
+                else:
+                    with self.assertRaises(ValidationError):          # nativo: sin el rol contable no vuelve a borrador un asiento publicado
+                        self._como(reembolso, self.solo_nomina).action_payslip_cancel()
+                    self.assertEqual((reembolso.state, asiento.state), ('validated', 'posted'))
+                    self._como(reembolso).action_payslip_cancel()
                 self.assertEqual(reembolso.state, 'cancel')
                 if bloqueado:
                     reversa = self.env['account.move'].search([('reversed_entry_id', '=', asiento.id)])
