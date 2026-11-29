@@ -232,10 +232,10 @@ class HrPayslipRetencionAparte(models.Model):
         conceptos = set(self.line_ids.filtered(lambda l: l.total > 0).mapped('salary_rule_id.l10n_co_ne_dian_concept'))
         if not self.date_to or not conceptos & {_PRIMA, _INDEMNIZACION, _BONIFICACION}:
             return None
-        datos = {}
-        if _PRIMA in conceptos and 'CO_PRIMA_RETE' in self.struct_id.rule_ids.mapped('code'):
+        datos, reglas = {}, set(self.struct_id.rule_ids.mapped('code'))          # sin la regla que retiene, el recibo no lee nada
+        if _PRIMA in conceptos and 'CO_PRIMA_RETE' in reglas:
             datos['prima'] = [round(valor, 2) for valor in self._ne_rete_prima_previa()]
-        if conceptos & {_INDEMNIZACION, _BONIFICACION}:
+        if conceptos & {_INDEMNIZACION, _BONIFICACION} and 'CO_RETIRO_RETE' in reglas:
             inicio = self.date_to.replace(day=1)
             datos['mes'] = self._ne_rete_otros_confirmados(inicio, inicio + relativedelta(months=1) - timedelta(days=1)).ids
             if _BONIFICACION in conceptos:

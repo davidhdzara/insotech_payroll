@@ -148,8 +148,17 @@ class TestRetencionPrimaRetiro(TestRetefuenteMes):
         with patch.object(type(self.env['hr.payslip']), '_ne_rete_tarifa_de_la_bonificacion', lambda s: 0.0):
             solo = self._mes(self._mensual(salario=12000000.0), 9, novedades=[('CO_INDEMNIZ', 10000000.0)])
             self.assertEqual(self._retiro(solo), 0.0)
-            con_bonificacion = self._mes(self._mensual(salario=12000000.0), 9, novedades=[('CO_INDEMNIZ', 10000000.0), ('CO_BONIF_RET', 12000000.0)])
+            con_bonificacion = self._mes(self._mensual(salario=12000000.0), 9,
+                                         novedades=[('CO_INDEMNIZ', 10000000.0), ('CO_BONIF_RET', 12000000.0), ('CO_RETIRO_PROMEDIO', 12000000.0)])          # sin meses anteriores cargados
             self.assertAlmostEqual(self._retiro(con_bonificacion), 1500000.0, delta=1.0)
+
+    def test_una_estructura_sin_la_regla_que_retiene_no_lee_otros_recibos(self):
+        regla = self.general.rule_ids.filtered(lambda r: r.code == 'CO_RETIRO_RETE')
+        regla.active = False
+        self.general.invalidate_recordset(['rule_ids'])
+        recibo = self._mes(self._mensual(salario=12000000.0), 9, novedades=[('CO_BONIF_RET', 4000000.0)])
+        self.assertFalse(recibo.line_ids.filtered(lambda l: l.code == 'CO_RETIRO_RETE'))
+        self.assertIsNone(recibo._ne_rete_aparte_huella())
 
     def test_sin_cuenta_en_la_retencion_aparte_no_se_confirma(self):
         recibo = self._mes(self._mensual(), 9, novedades=[('CO_PRIMA', 12000000.0)])
