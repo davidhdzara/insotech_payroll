@@ -79,7 +79,7 @@ class TestPagoCuentaBancaria(TransactionCase):
 
         .91 (hallazgo propio al corregir test_leave_integration.py por el
         mismo patrón, Tech Lead): no se puede crear el empleado con
-        payment_method='1' de una sola vez -- _check_bank_account_for_
+        payment_method='47' de una sola vez -- _check_bank_account_for_
         transfer() exige la cuenta YA puesta en esa misma escritura, y
         bank_account_id no existe todavía en el create() (requiere
         work_contact_id, que hr nativo crea DESPUÉS). Por eso se crea en
@@ -88,12 +88,12 @@ class TestPagoCuentaBancaria(TransactionCase):
         payslip = self._make_payslip('ConCuenta', payment_method='10')
         cuenta = self._set_bank_account(payslip.employee_id, 'Bancolombia', '00000000001')
         payslip.employee_id.write({
-            'l10n_co_ne_payment_method': '1',
+            'l10n_co_ne_payment_method': '47',
             'bank_account_id': cuenta.id,
         })
 
         pago = payslip._ne_pago()
-        self.assertEqual(pago['Metodo'], '1')
+        self.assertEqual(pago['Metodo'], '47')
         self.assertEqual(pago['Banco'], 'Bancolombia')
         self.assertEqual(pago['NumeroCuenta'], '00000000001')
         self.assertNotIn('TipoCuenta', pago)
@@ -105,7 +105,7 @@ class TestPagoCuentaBancaria(TransactionCase):
         payslip = self._make_payslip('XmlSinTipoCuenta', payment_method='10')
         cuenta = self._set_bank_account(payslip.employee_id, 'Davivienda', '99887766')
         payslip.employee_id.write({
-            'l10n_co_ne_payment_method': '1',
+            'l10n_co_ne_payment_method': '47',
             'bank_account_id': cuenta.id,
         })
 
@@ -135,7 +135,7 @@ class TestPagoCuentaBancaria(TransactionCase):
         hr.employee), por eso se puede dejar por el ORM normal -- sin el UPDATE por SQL
         que hacía falta mientras el constraint bloqueaba este estado."""
         payslip = self._make_payslip('SinCuentaTransferencia', payment_method='10')
-        payslip.employee_id.l10n_co_ne_payment_method = '1'
+        payslip.employee_id.l10n_co_ne_payment_method = '47'
         with self.assertRaises(UserError) as exc:
             payslip._ne_pago()
         self.assertIn('SinCuentaTransferencia', str(exc.exception))
@@ -151,14 +151,14 @@ class TestPagoCuentaBancaria(TransactionCase):
         self.assertFalse(employee.bank_account_id)
         # y cambiarlo después a Transferencia explícita tampoco falla
         employee.l10n_co_ne_payment_method = '10'
-        employee.l10n_co_ne_payment_method = '1'
+        employee.l10n_co_ne_payment_method = '47'
 
     def test_validar_cuenta_transferencia_exige_solo_con_transferencia(self):
         """La exigencia vive en hr.payslip._ne_validar_cuenta_transferencia(): con
         Transferencia y sin cuenta falla; con Efectivo, o con cuenta, no."""
         payslip = self._make_payslip('ValidaCuenta', payment_method='10')
         payslip._ne_validar_cuenta_transferencia()  # efectivo: no falla
-        payslip.employee_id.l10n_co_ne_payment_method = '1'
+        payslip.employee_id.l10n_co_ne_payment_method = '47'
         with self.assertRaises(UserError):
             payslip._ne_validar_cuenta_transferencia()
         cuenta = self._set_bank_account(payslip.employee_id, 'Banco Valida', '5544')

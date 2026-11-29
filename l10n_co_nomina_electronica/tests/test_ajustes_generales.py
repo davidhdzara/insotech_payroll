@@ -70,8 +70,8 @@ class TestAjustesGenerales(TransactionCase):
     def test_medio_de_pago_empleado_gana_a_la_empresa(self):
         self.company.l10n_co_ne_payment_method = '10'
         self.assertEqual(self.empleado._ne_medio_pago(), '10')
-        self.empleado.l10n_co_ne_payment_method = '1'
-        self.assertEqual(self.empleado._ne_medio_pago(), '1')
+        self.empleado.l10n_co_ne_payment_method = '47'
+        self.assertEqual(self.empleado._ne_medio_pago(), '47')
 
     def test_medio_de_pago_sin_valor_error_nombrado(self):
         with self.assertRaises(UserError) as exc:

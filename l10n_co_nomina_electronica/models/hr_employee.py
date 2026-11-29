@@ -257,8 +257,8 @@ class HrEmployee(models.Model):
         return valor
 
     def _ne_medio_pago(self):
-        """Medio de pago efectivo (código DIAN '1'/'2'/'10'): el del empleado y, si no tiene, el
-        general de la empresa. Sin ninguno: UserError (nunca se asume Transferencia)."""
+        """Medio de pago efectivo (código DIAN de la tabla 5.3.3.2, ``NE_MEDIOS_PAGO``): el del empleado y, si no tiene, el
+        general de la empresa. Sin ninguno: UserError (nunca se asume uno)."""
         self.ensure_one()
         metodo = self.l10n_co_ne_payment_method or self.company_id.l10n_co_ne_payment_method
         if not metodo:

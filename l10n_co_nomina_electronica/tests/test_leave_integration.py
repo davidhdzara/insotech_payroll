@@ -56,7 +56,7 @@ class TestHrPayslipLeaveIntegration(TransactionCase):
             'bank_id': self.env['res.bank'].create({'name': 'Bancolombia'}).id,
         })
         self.employee.write({
-            'l10n_co_ne_payment_method': '1',  # 1 = Transferencia Bancaria
+            'l10n_co_ne_payment_method': '47',  # 47 = Transferencia Débito Bancaria (Q-120)
             'bank_account_id': bank_account.id,
         })
         self.structure_type = self.env['hr.payroll.structure.type'].create({
