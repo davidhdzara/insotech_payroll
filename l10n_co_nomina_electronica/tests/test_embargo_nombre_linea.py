@@ -46,3 +46,12 @@ class TestEmbargoNombreLinea(test_libranzas_tope.TestLibranzasNominaReal):
         slip, linea = self._linea_embargo('Embargo varios', ['input_l10n_co_embargo_civil', 'input_l10n_co_embargo_alimentos'])
         self.assertFalse(slip._ne_nombre_embargo())
         self.assertEqual(linea.name, 'Embargo judicial')
+
+    def test_en_conceptos_la_descripcion_del_embargo_se_ve_si_tiene_nombre_propio(self):
+        """Q-75: la línea con el nombre del tipo real no repite la regla y se muestra; con el nombre neutro (varios tipos) queda vacía."""
+        for nombre, tipos, repetida in (('Embargo descripción', ['input_l10n_co_embargo_civil'], False),
+                                        ('Embargo descripción varios', ['input_l10n_co_embargo_civil', 'input_l10n_co_embargo_alimentos'], True)):
+            slip, linea = self._linea_embargo(nombre, tipos)
+            fila = slip.l10n_co_concepto_ids.filtered(lambda f: f.line_id == linea)
+            self.assertEqual(fila.origen, 'calculado')
+            self.assertEqual(fila.descripcion_repetida, repetida, nombre)
