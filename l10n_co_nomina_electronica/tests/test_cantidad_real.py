@@ -113,8 +113,14 @@ class TestCantidadReal(TransactionCase):
         self.assertAlmostEqual(linea.total, -ibc * 0.04, delta=0.01)
 
     def test_incapacidad_comun_cantidad_dias_y_total_igual(self):
-        slip = self._quincena('Incapacidad')
-        self._input(slip, 'l10n_co_nomina_electronica.input_co_inc_comun', 'CO_INC_COMUN', 10.0)
+        employee, contract = self._contrato('Incapacidad', 3000000.0)          # Q-112: los días salen de la ausencia aprobada; la novedad manual detiene el cálculo
+        contract.generate_work_entries(date(2026, 9, 1), date(2026, 9, 15))
+        self.env['hr.leave'].create({
+            'employee_id': employee.id, 'holiday_status_id': self.env.ref('l10n_co_nomina_electronica.hr_leave_type_co_inc_comun').id,
+            'request_date_from': date(2026, 9, 1), 'request_date_to': date(2026, 9, 10)}).action_validate()
+        slip = self.env['hr.payslip'].create({
+            'name': 'Incapacidad', 'employee_id': employee.id, 'contract_id': contract.id, 'company_id': self.company.id, 'struct_id': self.est_general.id,
+            'date_from': date(2026, 9, 1), 'date_to': date(2026, 9, 15)})
         slip.compute_sheet()
         linea = self._linea(slip, 'CO_INC_COMUN')
         self.assertEqual(linea.quantity, 10.0)

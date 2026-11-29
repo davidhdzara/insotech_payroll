@@ -281,7 +281,7 @@ class HrSalaryRule(models.Model):
     l10n_co_ne_alimentada_por_novedad = fields.Boolean(
         string='Se alimenta de una novedad', compute='_compute_ne_alimentada_por_novedad', search='_search_ne_alimentada_por_novedad',
         help='Verdadero si existe un tipo de novedad con el mismo código de esta regla: el usuario puede agregar ese concepto a mano en «Conceptos de pago» y el recibo lo '
-             'calcula con la novedad. Calculado: no se marca.')
+             'calcula con la novedad. Los días de ausencia (vacaciones, licencias e incapacidades) no cuentan: se registran en Ausencias. Calculado: no se marca.')
 
     def _ne_alguna_lee_la_novedad(self, codigo):
         """¿Alguna de estas reglas usa la novedad ``codigo``: por la «Otra entrada» nativa o porque alguna expresión de las que evalúa (condición, rango, código, cantidad o base del porcentaje) la pide a ``inputs``?"""
@@ -299,15 +299,21 @@ class HrSalaryRule(models.Model):
                 return True
         return False
 
-    def _compute_ne_alimentada_por_novedad(self):
+    @api.model
+    def _ne_codigos_que_se_agregan_por_novedad(self):
+        """Códigos de los tipos de novedad que se pueden agregar a mano; los de días de ausencia no (Q-112: el recibo que los traiga se detiene)."""
         codigos = set(self.env['hr.payslip.input.type'].sudo().search([]).mapped('code'))
+        return codigos - self.env['hr.payslip']._ne_codigos_de_ausencia()
+
+    def _compute_ne_alimentada_por_novedad(self):
+        codigos = self._ne_codigos_que_se_agregan_por_novedad()
         for regla in self:
             regla.l10n_co_ne_alimentada_por_novedad = regla.code in codigos
 
     def _search_ne_alimentada_por_novedad(self, operator, value):
         if operator not in ('=', '!=') or not isinstance(value, bool):
             raise NotImplementedError('Solo se busca con = o != y un booleano.')
-        codigos = self.env['hr.payslip.input.type'].sudo().search([]).mapped('code')
+        codigos = sorted(self._ne_codigos_que_se_agregan_por_novedad())
         return [('code', 'in' if (operator == '=') == value else 'not in', codigos)]
 
     # Ajuste de David (22-nov, decisión del TL): las bases de la retención en la fuente solo se muestran en «Cálculo del salario» si el recibo tiene retención.

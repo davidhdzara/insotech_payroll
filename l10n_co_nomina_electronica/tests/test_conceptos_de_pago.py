@@ -212,10 +212,12 @@ class TestConceptosDePago(TransactionCase):
         self.assertTrue({'CO_LIQ_INDEMNIZ', 'CO_BON_VALOR', 'L10N_CO_EMBARGO_ALIMENTOS', 'L10N_CO_EMBARGO_CIVIL', 'L10N_CO_EMBARGO_COOPERATIVA', 'L10N_CO_LIBRANZA'} <= sin_regla,
                         'Los 6 tipos de otras estructuras o de las asignaciones no tienen regla en la general')
         ofrecidas = Regla.search([('struct_id', '=', self.general.id), ('l10n_co_ne_alimentada_por_novedad', '=', True)])
-        self.assertEqual(set(ofrecidas.mapped('code')) & set(por_codigo), set(por_codigo) - sin_regla)
+        ausencias = {'CO_VAC', 'CO_LIC_REM', 'CO_LIC_NR', 'CO_INC_COMUN', 'CO_INC_LABORAL', 'CO_LIC_MAT', 'CO_LIC_PAT'}          # Q-112: se registran en Ausencias, no se agregan a mano
+        self.assertTrue(ausencias <= set(por_codigo) - sin_regla, 'Premisa: las siete tienen tipo y regla en la general')
+        self.assertEqual(set(ofrecidas.mapped('code')) & set(por_codigo), set(por_codigo) - sin_regla - ausencias)
         self.assertEqual(len(ofrecidas), len(set(ofrecidas.mapped('code'))), 'Una regla por código')
         no_ofrecidas = Regla.search([('struct_id', '=', self.general.id), ('l10n_co_ne_alimentada_por_novedad', '=', False)])
-        self.assertFalse(set(no_ofrecidas.mapped('code')) & set(por_codigo))
+        self.assertEqual(set(no_ofrecidas.mapped('code')) & set(por_codigo), ausencias)
         self.assertIn('CO_SALUD_EMP', no_ofrecidas.mapped('code'), 'La salud del empleado no se agrega a mano')
         self.assertIn('CO_BONIF_NOSAL', ofrecidas.mapped('code'))
         self.assertTrue(Regla.search([('code', '=', 'CO_BONIF_NOSAL')], limit=1).l10n_co_ne_alimentada_por_novedad)
