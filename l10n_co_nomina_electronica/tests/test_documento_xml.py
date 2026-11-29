@@ -3,6 +3,7 @@
 360/30 inclusivo (D19, Anexo §8.3.1) y alertas del XML (D4). Valores a mano; los datos por recibo se simulan con
 la forma de _collect_payslip_data."""
 
+import re
 from datetime import date
 from unittest.mock import patch
 
@@ -118,6 +119,21 @@ class TestDocumentoXml(DocumentoFixture, TransactionCase):
         self.assertEqual(datos['devengados']['Basico'], {'DiasTrabajados': '30', 'SueldoTrabajado': '3000000.00'})
         self.assertEqual(datos['totales'], {
             'DevengadosTotal': '3249095.00', 'DeduccionesTotal': '240000.00', 'ComprobanteTotal': '3009095.00'})
+
+    def test_el_periodo_de_nomina_del_documento_sale_del_calendario_del_contrato(self):
+        """Q-77: antes el documento mensual enviaba siempre «5» (mensual), aunque se pagara por quincenas."""
+        doc = self._documento(date(2024, 3, 1))
+        for calendario, codigo in (('semi-monthly', '4'), ('bi-weekly', '3'), ('weekly', '1'), ('monthly', '5')):
+            with self.subTest(calendario=calendario):
+                doc.version_id.schedule_pay = calendario
+                self.assertEqual(self._datos(doc)['informacion_general']['PeriodoNomina'], codigo)
+
+    def test_sin_calendario_de_pago_el_documento_se_detiene_nombrando_al_empleado(self):
+        doc = self._documento(date(2024, 3, 1))
+        self.structure_type.default_schedule_pay = False
+        doc.version_id.schedule_pay = False
+        with self.assertRaisesRegex(UserError, re.escape(doc.employee_id.name) + '.*Calendario de pago'):
+            self._datos(doc)
 
     def test_fechas_de_pago_distintas_se_deduplican(self):
         datos = self._datos(self._documento(date(2024, 3, 1), pagos=((15, 15), (31, 15))))

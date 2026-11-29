@@ -53,6 +53,21 @@ class HrVersion(models.Model):
 
     _inherit = 'hr.version'
 
+    # Anexo Técnico V1.0, tabla 5.5.1 «Periodo de Nómina»: 1 semanal, 2 decenal, 3 catorcenal, 4 quincenal, 5 mensual, 6 otro. El calendario de Odoo no tiene decenal.
+    _NE_PERIODO_NOMINA_POR_CALENDARIO = {'weekly': '1', 'bi-weekly': '3', 'semi-monthly': '4', 'monthly': '5'}
+
+    def _ne_periodo_nomina(self):
+        """«PeriodoNomina» del XML (Q-17 y Q-77): sale del calendario de pago del contrato (o, sin él, del de su tipo de estructura), no de los días pagados: un ingreso a mitad de mes o la segunda quincena de febrero no
+        cambian la periodicidad. Cualquier otro calendario es «Otro». False si no hay ninguno. La usan el XML por recibo y el documento mensual."""
+        self.ensure_one()
+        calendario = self.schedule_pay or self.structure_type_id.default_schedule_pay
+        return bool(calendario) and self._NE_PERIODO_NOMINA_POR_CALENDARIO.get(calendario, '6')
+
+    def _ne_texto_sin_programar_pago(self, empleado):
+        self.ensure_one()
+        return _('No se puede generar el XML de %(empleado)s: ni su contrato ni el tipo de estructura tienen «Calendario de pago», y de ahí sale el '
+                 '«Periodo de Nómina». Elíjalo en la ficha del empleado, pestaña «Nómina», o en el tipo de estructura.', empleado=empleado.name)
+
     # ──────────────────────────────────────────────────────────────────
     # Tipo de Contrato (codificación DIAN)
     # ──────────────────────────────────────────────────────────────────

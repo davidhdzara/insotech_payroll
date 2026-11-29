@@ -1219,10 +1219,14 @@ class L10nCoNeDocumento(models.Model):
                 if not sin_pago:
                     raise
                 raise UserError(sin_pago) from None
+        # Q-77: «PeriodoNomina» sale del calendario de pago del MISMO contrato que da el «Periodo»; la nota «Eliminar» no lo lleva.
+        periodo_nomina = False if self._ne_es_nota_eliminar() else contrato._ne_periodo_nomina()
+        if not periodo_nomina and not self._ne_es_nota_eliminar():
+            raise UserError(contrato._ne_texto_sin_programar_pago(self.employee_id))
         datos_recibos = [slip._collect_payslip_data() for slip in recibos]
         try:
             datos = documento_merge.fusionar_documento(
-                datos_recibos, fechas, self._ne_periodo(contrato), periodo_nomina='5')
+                datos_recibos, fechas, self._ne_periodo(contrato), periodo_nomina)
         except documento_merge.ErrorFusion as error:
             raise UserError(_(
                 'No se pueden fusionar los recibos del mes de %(empleado)s (%(mes)s): %(error)s%(ayuda)s',

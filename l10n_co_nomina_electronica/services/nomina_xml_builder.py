@@ -345,7 +345,7 @@ def _add_proveedor_xml(parent: etree._Element, data: dict) -> None:
 
 
 def _add_informacion_general(
-    parent: etree._Element, data: dict,
+    parent: etree._Element, data: dict, con_periodo: bool = True,
 ) -> None:
     """Agrega InformacionGeneral.
 
@@ -364,7 +364,7 @@ def _add_informacion_general(
         'EncripCUNE': data.get('EncripCUNE', 'CUNE-SHA384'),
         'FechaGen': data.get('FechaGen', ''),
         'HoraGen': data.get('HoraGen', ''),
-        'PeriodoNomina': str(data.get('PeriodoNomina', '5')),
+        **({'PeriodoNomina': str(data['PeriodoNomina'])} if con_periodo else {}),          # Q-77: sin valor por defecto; «Eliminar» no lo lleva
         'TipoMoneda': data.get('TipoMoneda', NE_TIPO_MONEDA),
     }
     if data.get('TRM'):
@@ -1228,7 +1228,7 @@ def _build_eliminar(
 
     # InformacionGeneral
     _add_informacion_general(
-        elim, data.get('informacion_general', {}))
+        elim, data.get('informacion_general', {}), con_periodo=False)
 
     # Notas
     notas = data.get('notas')
@@ -1314,7 +1314,7 @@ def _get_proveedor_xml_node(data: dict) -> dict:
     return node
 
 
-def _get_informacion_general_node(data: dict) -> dict:
+def _get_informacion_general_node(data: dict, con_periodo: bool = True) -> dict:
     """Equivalente dict de _add_informacion_general(). data = sub-dict 'informacion_general'."""
     node = {
         'Version': data.get(
@@ -1327,7 +1327,7 @@ def _get_informacion_general_node(data: dict) -> dict:
         'EncripCUNE': data.get('EncripCUNE', 'CUNE-SHA384'),
         'FechaGen': data.get('FechaGen', ''),
         'HoraGen': data.get('HoraGen', ''),
-        'PeriodoNomina': str(data.get('PeriodoNomina', '5')),
+        **({'PeriodoNomina': str(data['PeriodoNomina'])} if con_periodo else {}),          # Q-77: sin valor por defecto; «Eliminar» no lo lleva
         'TipoMoneda': data.get('TipoMoneda', NE_TIPO_MONEDA),
     }
     if data.get('TRM'):
@@ -1970,8 +1970,8 @@ def _build_eliminar_v2(parent: etree._Element, data: dict) -> None:
     # H-001: el XSD de Eliminar/InformacionGeneral solo admite Version, Ambiente, TipoXML, CUNE,
     # EncripCUNE, FechaGen y HoraGen -- NO PeriodoNomina ni TipoMoneda (ni TRM), que
     # _get_informacion_general_node() agrega siempre para Reemplazar y la nómina individual.
-    info_general = _get_informacion_general_node(data.get('informacion_general', {}))
-    for atributo in ('PeriodoNomina', 'TipoMoneda', 'TRM'):
+    info_general = _get_informacion_general_node(data.get('informacion_general', {}), con_periodo=False)
+    for atributo in ('TipoMoneda', 'TRM'):
         info_general.pop(atributo, None)
     _append_dict_section(elim, 'InformacionGeneral', info_general, _NSMAP_AJUSTE)
 

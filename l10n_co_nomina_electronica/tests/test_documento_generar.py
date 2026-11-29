@@ -35,7 +35,7 @@ def _quincena_con_prima():
 class TestConciliacion(BaseCase):
 
     def _fusion(self, recibos):
-        return dm.fusionar_documento(recibos, ['2026-03-15', '2026-03-31'], PERIODO)
+        return dm.fusionar_documento(recibos, ['2026-03-15', '2026-03-31'], PERIODO, '5')
 
     def test_cuadra_con_prima(self):
         recibos = [_recibo(), _quincena_con_prima()]

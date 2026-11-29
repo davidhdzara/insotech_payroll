@@ -229,14 +229,14 @@ def fusionar_deducciones(recibos):
     return salida
 
 
-def fusionar_documento(recibos, fechas_pagos, periodo, periodo_nomina='5'):
+def fusionar_documento(recibos, fechas_pagos, periodo, periodo_nomina):
     """Devuelve el diccionario del documento mensual.
 
     :param recibos: lista de diccionarios de ``_collect_payslip_data()``, del MISMO empleado y mes.
     :param fechas_pagos: fechas de pago DISTINTAS ('AAAA-MM-DD'), una por pago (de paid_date).
     :param periodo: dict ``Periodo`` del documento (FechaIngreso, FechaLiquidacionInicio/Fin,
         TiempoLaborado, FechaRetiro?, FechaGen) -- lo decide quien llama (D3).
-    :param periodo_nomina: codigo del catalogo 5.5.1 ('5' = Mensual).
+    :param periodo_nomina: codigo del catalogo 5.5.1, el del calendario de pago del contrato (Q-77); vacio en la nota «Eliminar», que no lo lleva.
     """
     if not recibos:
         raise ErrorFusion('No hay recibos que fusionar.')
@@ -274,7 +274,9 @@ def fusionar_documento(recibos, fechas_pagos, periodo, periodo_nomina='5'):
         # el Sueldo del documento es el del ultimo tramo (los recibos llegan ordenados por fecha final). NV: no verificado contra el Anexo Tecnico.
         documento['trabajador'] = dict(documento['trabajador'], Sueldo=ultimo['Sueldo'])
     informacion = dict(base.get('informacion_general', {}))
-    informacion['PeriodoNomina'] = periodo_nomina
+    informacion.pop('PeriodoNomina', None)          # el de cada recibo no decide: manda el del documento
+    if periodo_nomina:
+        informacion['PeriodoNomina'] = periodo_nomina
     documento['informacion_general'] = informacion
     documento['periodo'] = dict(periodo)
     documento['fechas_pagos'] = sorted(set(str(f) for f in fechas_pagos))

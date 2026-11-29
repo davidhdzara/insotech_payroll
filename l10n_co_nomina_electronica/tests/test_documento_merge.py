@@ -6,7 +6,7 @@ import copy
 
 from odoo.tests.common import TransactionCase, tagged
 
-from odoo.addons.l10n_co_nomina_electronica.services import documento_merge as dm
+from odoo.addons.l10n_co_nomina_electronica.services import documento_merge as dm, nomina_xml_builder
 
 
 def _recibo(sueldo='1500000.00', dias='15', aux='124547.50', salud='60000.00', pension='60000.00'):
@@ -32,7 +32,7 @@ PERIODO = {'FechaLiquidacionInicio': '2026-03-01', 'FechaLiquidacionFin': '2026-
 @tagged('post_install', '-at_install')
 class TestDocumentoMerge(TransactionCase):
     def _doc(self, recibos, fechas=('2026-03-15', '2026-03-31')):
-        return dm.fusionar_documento(recibos, fechas_pagos=list(fechas), periodo=PERIODO)
+        return dm.fusionar_documento(recibos, fechas_pagos=list(fechas), periodo=PERIODO, periodo_nomina='5')
 
     def test_dos_quincenas_suman_basico_transporte_y_deducciones(self):
         doc = self._doc([_recibo(), _recibo()])
@@ -47,6 +47,16 @@ class TestDocumentoMerge(TransactionCase):
             'DevengadosTotal': '3249095.00', 'DeduccionesTotal': '240000.00',
             'ComprobanteTotal': '3009095.00'})
         self.assertEqual(doc['comprobante_total'], 3009095.0)
+
+    def test_el_periodo_nomina_es_el_que_recibe_la_fusion_y_la_nota_eliminar_no_lo_lleva(self):
+        """Q-77: manda el del documento (el del calendario del contrato), no el de cada recibo; vacío (nota «Eliminar») no queda la clave, y el XML nunca pone uno por defecto."""
+        for codigo in ('3', '4'):
+            self.assertEqual(dm.fusionar_documento([_recibo(), _recibo()], ['2026-03-31'], PERIODO, codigo)['informacion_general']['PeriodoNomina'], codigo)
+        sin = dm.fusionar_documento([_recibo()], ['2026-03-31'], PERIODO, False)['informacion_general']
+        self.assertNotIn('PeriodoNomina', sin)
+        self.assertNotIn('PeriodoNomina', nomina_xml_builder._get_informacion_general_node(sin, con_periodo=False))
+        with self.assertRaises(KeyError):
+            nomina_xml_builder._get_informacion_general_node(sin)
 
     def test_periodo_nomina_es_mensual_y_las_fechas_de_pago_son_distintas_y_ordenadas(self):
         doc = self._doc([_recibo(), _recibo()], fechas=('2026-03-31', '2026-03-15', '2026-03-15'))
