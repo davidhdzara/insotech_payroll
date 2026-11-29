@@ -1158,7 +1158,7 @@ class HrPayslip(models.Model):
             # cálculo y el diccionario que lee el gancho es siempre este.
             res = super(HrPayslip, recibos.with_context(ne_sugeridos=sugeridos, ne_retencion=cifras_retencion, ne_calculo=uuid.uuid4().hex)).compute_sheet()
             recibos._ne_registrar_ajustes(sugeridos)
-            recibos._ne_regenerar_conceptos()
+            recibos.with_context(ne_calculando=True)._ne_regenerar_conceptos()          # CC-12: la huella nueva aún no está guardada
         colombia._ne_validar_terceros_deducciones()
         con_huella._ne_rete_guardar_cifras(cifras_retencion)
         con_huella._ne_guardar_huella()                 # solo si TODO el calculo termino: un error antes de aqui deja la huella anterior
@@ -1893,7 +1893,7 @@ class HrPayslip(models.Model):
     def _ne_huella_calculo(self):
         """La huella de los datos ACTUALES del recibo (``services.huella_calculo``). Datos propios del recibo que el cálculo lee: cabecera, salario del contrato (D1), su clase de riesgo ARL efectiva (Q-60), novedades, días
         trabajados (las reglas de básico y de ausencias los leen), ajustes de la empresa, lo que la retención lee del mes (R-2: si cierra y los recibos confirmados) y las ausencias VALIDADAS del empleado que se cruzan con el periodo (D2; la cadena de prórrogas
-        anterior al periodo no entra). Fuera: parámetros, reglas, datos del empleado, el resto del contrato y los demás recibos anteriores (se resuelven con «Calcular hoja»)."""
+        anterior al periodo no entra) y, en una prima, lo que promedia del salario variable (CC-12: ``_ne_promedio_huella``). Fuera: parámetros, reglas, datos del empleado, el resto del contrato y los demás recibos anteriores (se resuelven con «Calcular hoja»)."""
         self.ensure_one()
         recibo = self.sudo()                 # solo se resumen valores: no depende de las reglas de acceso del usuario que calcula o confirma
         ausencias = self.env['hr.leave'].sudo().search([
@@ -1907,6 +1907,7 @@ class HrPayslip(models.Model):
             ajustes=[(a.salary_rule_id.id, a.quantity, a.rate, a.amount) for a in recibo.l10n_co_ajuste_ids],
             ausencias=[(a.id, a.request_date_from, a.request_date_to, a.holiday_status_id.id) for a in ausencias],
             mes=recibo._ne_rete_huella(),
+            promedio=recibo._ne_promedio_huella(),
             riesgo=bool(recibo.contract_id) and recibo.contract_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
@@ -1927,7 +1928,7 @@ class HrPayslip(models.Model):
             lineas.append(_('- «%(recibo)s» de %(empleado)s (%(desde)s a %(hasta)s)', recibo=r.number or r.name, empleado=r.employee_id.name, desde=r.date_from, hasta=r.date_to))
         raise UserError(_(
             'No se puede confirmar: la hoja de cálculo no está al día en %(cantidad)s recibo(s):\n%(recibos)s\n'
-            'Cambiaron sus novedades, ajustes, días trabajados, datos del recibo, el salario o la clase de riesgo ARL del contrato o las ausencias del periodo después del último cálculo, o la hoja se calculó antes de '
+            'Cambiaron sus novedades, ajustes, días trabajados, datos del recibo, el salario o la clase de riesgo ARL del contrato, las ausencias del periodo o (en una prima) los recibos que promedia después del último cálculo, o la hoja se calculó antes de '
             'esta versión. Abra cada recibo, pulse «Calcular hoja», revise las líneas y vuelva a confirmar. «Recalcular la hoja entera» además rehace los días trabajados y descarta los que se '
             'hayan editado a mano.', cantidad=len(viejos), recibos='\n'.join(lineas)))
 
@@ -1944,6 +1945,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_cuenta_neto()
         colombia._ne_validar_cuentas_reintegro()
         colombia._ne_validar_pacto_no_salarial()
+        colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
         sin_confirmar = colombia.filtered(lambda r: r.state in ('draft', 'verify'))
         sin_confirmar._ne_liq_validar_nomina_posterior()          # P0: no se paga dos veces lo que una liquidación confirmada cerró

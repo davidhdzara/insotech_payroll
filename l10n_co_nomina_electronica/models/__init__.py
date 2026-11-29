@@ -46,5 +46,6 @@ from . import l10n_co_adjunto_vinculado       # H-F1-07: el mixin va antes de lo
 from . import l10n_co_employee_pacto
 from . import l10n_co_employee_descanso
 from . import hr_payslip_retencion       # R-2: después de hr_payslip (sus create/write protegen las cifras de la retención)
+from . import hr_payslip_promedio        # CC-12: promedio del salario variable en la prima
 from . import l10n_co_ne_consecutivo      # .304: después de l10n_co_ne_exchange y de l10n_co_ne_documento (la vista SQL lee sus tablas)
 from . import hr_work_entry

@@ -15,7 +15,7 @@ contexto ``ne_regenerar_calculo``) y el campo de la vista es de solo lectura. NO
 
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
-from odoo.tools.misc import formatLang
+from odoo.tools.misc import format_date, formatLang
 
 # Secciones de categoría que muestra esta pestaña (``hr.salary.rule.category.l10n_co_ne_seccion_concepto``). ``costo_empresa`` entra con una sección
 # POR CATEGORÍA (aportes de la empresa, provisiones), titulada con el nombre de la categoría. Los devengados y las deducciones NO: van en «Conceptos de pago».
@@ -133,6 +133,46 @@ class L10nCoPayslipCalculo(models.Model):
                     valores.append({'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_note', 'name': texto})
             if clave == 'bases':
                 valores.extend(self._fila_del_exceso(recibo, siguiente))
+        valores.extend(self._filas_del_promedio(recibo, siguiente))
+        return valores
+
+    @api.model
+    def _filas_del_promedio(self, recibo, siguiente):
+        """CC-12: de dónde sale el promedio del salario variable que suma a la base de la prima (CST arts. 253 y 306): los recibos leídos con su valor, la novedad de lo no registrado, los días promediados,
+        la fecha de corte y los meses sin recibo. Solo si hay algo que explicar. No son líneas del recibo.
+        Fuera del cálculo (por ejemplo al actualizar el módulo) solo salen si la hoja se calculó con los datos de hoy: una prima anterior a esta versión no mostraría un promedio que no está en sus líneas."""
+        try:
+            if not recibo._ne_aplica_promedio_variable():
+                return []
+            if not (recibo.env.context.get('ne_calculando') or (recibo.l10n_co_ne_huella_calculo and recibo.l10n_co_ne_huella_calculo == recibo._ne_huella_calculo())):
+                return []
+            detalle = recibo._ne_promedio_prima()
+        except UserError:
+            return []                                        # el cálculo y el aviso del recibo dicen qué falta
+        if not (detalle['faltan'] or detalle['novedad'] is not None or any(valor for _recibo, valor in detalle['recibos'])):
+            return []
+
+        def fila(nombre, valor):
+            return {'slip_id': recibo.id, 'sequence': siguiente(), 'quantity': 1.0, 'rate': 100.0, 'amount': valor, 'total': valor, 'name': nombre}
+
+        def nota(texto):
+            return {'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_note', 'name': texto}
+
+        def fecha(valor):
+            return format_date(self.env, valor)
+        valores = [{'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section', 'name': _('Salario variable promediado para la prima')}]
+        for leido, valor in detalle['recibos']:
+            valores.append(fila(_('Variable de %(recibo)s (%(desde)s a %(hasta)s)', recibo=leido.number or leido.name, desde=fecha(leido.date_from), hasta=fecha(leido.date_to)), valor))
+        if detalle['novedad'] is not None:
+            valores.append(fila(_('Variables no registradas en el sistema'), detalle['novedad']))
+        valores.append(fila(_('Total variable promediado'), detalle['total']))
+        if detalle['corte']:
+            valores.append(fila(_('Días promediados del %(desde)s al %(hasta)s (días comerciales)', desde=fecha(detalle['inicio']), hasta=fecha(detalle['corte'])), detalle['dias']))
+        valores.append(fila(_('Promedio mensual de lo variable que suma a la base (total ÷ días × mes comercial)'), detalle['promedio']))
+        if detalle['dias_excluidos']:
+            valores.append(nota(_('No se cuentan %s días de suspensión, licencia no remunerada, incapacidad, maternidad o paternidad.', formatLang(self.env, detalle['dias_excluidos'], digits=2))))
+        if detalle['faltan'] and detalle['novedad'] is None:
+            valores.append(nota(_('Meses sin recibos confirmados completos: %s.', ', '.join(format_date(self.env, mes, date_format='MMMM yyyy') for mes in detalle['faltan']))))
         return valores
 
     @api.model

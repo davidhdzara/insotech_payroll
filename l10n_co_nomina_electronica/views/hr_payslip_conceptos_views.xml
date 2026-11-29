@@ -31,6 +31,11 @@
                         <strong>Falta el pacto de desalarización o su soporte</strong><br/>
                         <field name="l10n_co_ne_aviso_pacto" readonly="1" nolabel="1"/>
                     </div>
+                    <!-- CC-12: meses sin recibo confirmado en el promedio del salario variable de la prima; avisa siempre. -->
+                    <div class="alert alert-warning mb-2" role="alert" invisible="not l10n_co_ne_aviso_variables">
+                        <strong>Faltan meses para promediar lo variable</strong><br/>
+                        <field name="l10n_co_ne_aviso_variables" readonly="1" nolabel="1"/>
+                    </div>
                     <field name="l10n_co_concepto_ids" nolabel="1" mode="list" widget="section_and_note_one2many"
                            readonly="state not in ['draft', 'verify']">
                         <list editable="bottom">

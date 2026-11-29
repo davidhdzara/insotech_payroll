@@ -209,3 +209,4 @@ from . import test_pago_anulado       # .335 clase A
 from . import test_pago_anulado_documento     # .335 clase A (QA P5, P9, N4 y N5)
 from . import test_recibo_reportado       # Q-111 (.347)
 from . import test_novedad_ausencia       # Q-112 (.348)
+from . import test_prima_variable          # CC-12 (.350)
