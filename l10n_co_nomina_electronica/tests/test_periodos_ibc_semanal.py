@@ -119,5 +119,5 @@ class TestPeriodosIbcSemanal(TransactionCase):
     def test_documento_mensual_suma_los_dias_reales_sin_topar_a_30(self):
         recibos = [_datos_recibo(dias='7', sueldo='700000.00') for _i in range(5)]
         doc = dm.fusionar_documento(
-            recibos, fechas_pagos=['2026-05-01', '2026-05-08', '2026-05-15', '2026-05-22', '2026-05-29'], periodo=PERIODO)
+            recibos, fechas_pagos=['2026-05-01', '2026-05-08', '2026-05-15', '2026-05-22', '2026-05-29'], periodo=PERIODO, periodo_nomina='1')
         self.assertEqual(doc['devengados']['Basico'], {'DiasTrabajados': '35', 'SueldoTrabajado': '3500000.00'})

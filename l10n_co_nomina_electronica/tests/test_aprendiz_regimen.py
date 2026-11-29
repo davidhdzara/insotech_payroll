@@ -340,8 +340,8 @@ class TestAprendizAportes(pension.TestPensionNoExigida):
             return datos
         fechas = ['2026-03-15', '2026-03-31']
         with self.assertRaises(fusion.ErrorFusion) as exc:
-            fusion.fusionar_documento([recibo('12'), recibo('19')], fechas, PERIODO)
+            fusion.fusionar_documento([recibo('12'), recibo('19')], fechas, PERIODO, '5')
         texto = str(exc.exception)
         for esperado in ('Ana Aprendiz', '1020304050', '12', '19', 'TipoTrabajador'):
             self.assertIn(esperado, texto)
-        fusion.fusionar_documento([recibo('12'), recibo('12')], fechas, PERIODO)           # el mismo tipo si se fusiona
+        fusion.fusionar_documento([recibo('12'), recibo('12')], fechas, PERIODO, '5')           # el mismo tipo si se fusiona

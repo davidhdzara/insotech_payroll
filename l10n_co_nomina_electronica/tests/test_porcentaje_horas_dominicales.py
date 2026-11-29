@@ -131,7 +131,7 @@ class TestPorcentajeHorasDominicales(TransactionCase):
                 'deducciones': {'Salud': {'Porcentaje': '4.00', 'Deduccion': '46200.00'}, 'FondoPension': {'Porcentaje': '4.00', 'Deduccion': '46200.00'}},
                 'devengados_total': 1155000.0, 'deducciones_total': 92400.0})
         documento = dm.fusionar_documento(
-            recibos, fechas_pagos=['2026-06-30', '2026-07-15'], periodo={'FechaLiquidacionInicio': '2026-06-16', 'FechaLiquidacionFin': '2026-07-15'})
+            recibos, fechas_pagos=['2026-06-30', '2026-07-15'], periodo={'FechaLiquidacionInicio': '2026-06-16', 'FechaLiquidacionFin': '2026-07-15'}, periodo_nomina='5')
         for _xmlid, _codigo, concepto, _a, _d, antes, despues in CONCEPTOS:
             self.assertEqual([i['Porcentaje'] for i in documento['devengados'][concepto + 's']], [antes, despues], concepto)
             self.assertEqual([i['Cantidad'] for i in documento['devengados'][concepto + 's']], ['7.00', '7.00'], concepto)

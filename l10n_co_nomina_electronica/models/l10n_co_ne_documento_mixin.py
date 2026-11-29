@@ -1353,10 +1353,7 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
         employee._l10n_co_nombre_dian()
         # Q-17 (.332): «PeriodoNomina» sale del calendario de pago; la nota de ajuste tipo Eliminar no lo lleva.
         if not (self.l10n_co_ne_is_adjustment and self.l10n_co_ne_adjustment_type == '2') and not self._ne_periodo_nomina():
-            raise UserError(_(
-                'No se puede generar el XML de %(empleado)s: ni su contrato "%(contrato)s" ni el tipo de estructura tienen «Programar pago», y de ahí sale el '
-                '«Periodo de Nómina». Elíjalo en el contrato o en Nómina > Configuración > Tipos de estructura.',
-                empleado=employee.name, contrato=contract.name))
+            raise UserError(contract._ne_texto_sin_programar_pago(employee))
 
     def _validate_company_ne_config(self, company):
         """Envoltorio: la validación vive en ``res.company._l10n_co_ne_validar_config()`` (doc 53

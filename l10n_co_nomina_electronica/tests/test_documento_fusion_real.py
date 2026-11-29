@@ -72,7 +72,7 @@ class TestDocumentoFusionReal(TransactionCase):
             [self._dato(r) for r in recibos],
             fechas_pagos=['2026-%02d-15' % mes, '2026-%02d-%02d' % (mes, ultimo_dia)],
             periodo={'FechaLiquidacionInicio': '2026-%02d-01' % mes,
-                     'FechaLiquidacionFin': '2026-%02d-%02d' % (mes, ultimo_dia)})
+                     'FechaLiquidacionFin': '2026-%02d-%02d' % (mes, ultimo_dia)}, periodo_nomina='4')
         basico = doc['devengados']['Basico']
         self.assertEqual(Decimal(basico['SueldoTrabajado']), self._suma(recibos, 'CO_BASICO'))
         self.assertEqual(int(basico['DiasTrabajados']), sum(int(r._ne_dias_xml(r._ne_dias_pagables())) for r in recibos))
