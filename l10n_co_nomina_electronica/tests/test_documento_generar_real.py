@@ -119,8 +119,8 @@ class TestDocumentoGenerarReal(TransactionCase):
     def _cesantias_en_diciembre(self, fuente):
         self.company.l10n_co_ne_fuente_fecha_pago = fuente
         self.empleado.l10n_co_fondo_cesantias_id = self.env['res.partner'].create({'name': 'Fondo XML', 'l10n_co_entity_type': 'cesantias'})
-        recibo = self.env['hr.payslip'].create({
-            'name': 'Cesantías 2025', 'employee_id': self.empleado.id,          # año ya cerrado: el documento de un mes futuro tiene otras alertas 'contract_id': self.contrato.id, 'company_id': self.company.id,
+        recibo = self.env['hr.payslip'].create({          # año ya cerrado: el documento de un mes futuro tiene otras alertas
+            'name': 'Cesantías 2025', 'employee_id': self.empleado.id, 'contract_id': self.contrato.id, 'company_id': self.company.id,
             'struct_id': self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias').id, 'date_from': date(2025, 1, 1), 'date_to': date(2025, 12, 31)})
         recibo.compute_sheet()
         recibo.write({'state': 'done'})
