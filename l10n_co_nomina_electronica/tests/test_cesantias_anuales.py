@@ -18,6 +18,7 @@ from .test_retefuente_mes import TestRetefuenteMes
 _SUELDO = 4000000.0
 _ANUAL = 'l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias'
 _NOVEDAD = 'CO_VAR_PRIMA_CES'
+_EXTERNAS = ('CO_CES_PROV_EXT', 'CO_INT_CES_PROV_EXT')
 
 
 @tagged('post_install', '-at_install')
@@ -148,8 +149,11 @@ class TestCesantiasAnuales(TestRetefuenteMes):
         self.company.l10n_co_ne_exigir_meses_variable = True
         with self.assertRaisesRegex(UserError, 'exige completos los meses'):
             recibo.action_payslip_done()
-        con_novedad = self._cesantias(contrato, novedades=[(_NOVEDAD, 0.0)])
-        self.assertFalse(self._aviso(con_novedad))
+        solo_variable = self._cesantias(contrato, novedades=[(_NOVEDAD, 0.0)])
+        self.assertIn('provisionado fuera de él', self._aviso(solo_variable))
+        self.assertNotIn('le faltan en el sistema', self._aviso(solo_variable))
+        completo = self._cesantias(contrato, novedades=[(_NOVEDAD, 0.0)] + [(codigo, 0.0) for codigo in _EXTERNAS])
+        self.assertFalse(self._aviso(completo))
 
     # ── paradas ──
     def test_sin_fondo_de_cesantias_no_calcula_y_nombra_al_empleado(self):
@@ -190,7 +194,7 @@ class TestCesantiasAnuales(TestRetefuenteMes):
         self._meses(contrato, range(1, 11))
         pendiente = self._mes(contrato, 11, hecho=False)
         recibo = self._cesantias(contrato)
-        with self.assertRaisesRegex(UserError, 'nóminas de ese año sin confirmar'):
+        with self.assertRaisesRegex(UserError, 'de ese año sin confirmar'):
             recibo.action_payslip_done()
         pendiente.action_payslip_cancel()
         self._hecho(recibo)
@@ -320,7 +324,7 @@ class TestCesantiasAnuales(TestRetefuenteMes):
 
     def test_el_campo_del_empleado_solo_admite_fondos_de_cesantias(self):
         self.assertEqual(self.env['hr.employee']._fields['l10n_co_fondo_cesantias_id'].domain, [('l10n_co_entity_type', '=', 'cesantias')])
-        self.assertEqual(self.anual.input_line_type_ids.mapped('code'), [_NOVEDAD])
+        self.assertEqual(sorted(self.anual.input_line_type_ids.mapped('code')), sorted((_NOVEDAD,) + _EXTERNAS))
         self.assertIn(_NOVEDAD, self.liquidacion.input_line_type_ids.mapped('code'))
 
     # ── la novedad de la nómina general se detiene ──
@@ -451,4 +455,39 @@ class TestCesantiasAnuales(TestRetefuenteMes):
         self.assertAlmostEqual(self._total(recibo, 'CO_CES_INT'), 3600000.0 * 0.12, delta=1.0)
         self.assertAlmostEqual(self._total(recibo, 'CO_CES_AJUSTE'), 3600000.0 - provisionado, delta=0.01)
         self.assertAlmostEqual(recibo.l10n_co_ne_ces_valor, 3600000.0, delta=1.0)
+
+    # ── lo provisionado fuera del sistema ──
+    def test_lo_provisionado_fuera_del_sistema_se_resta_del_ajuste(self):
+        contrato = self._trabajador()
+        self._meses(contrato, range(7, 13))          # enero a junio se pagaron y provisionaron en otro sistema
+        sin = self._cesantias(contrato, novedades=[(_NOVEDAD, 0.0)])
+        self.assertAlmostEqual(self._total(sin, 'CO_CES_AJUSTE'), 4000000.0 - self._provisionado(contrato, 'CO_PROV_CESANTIAS'), delta=0.01)
+        self.assertIn('provisionado fuera de él', self._aviso(sin))
+        con = self._cesantias(contrato, novedades=[(_NOVEDAD, 0.0), ('CO_CES_PROV_EXT', 2000000.0), ('CO_INT_CES_PROV_EXT', 240000.0)])
+        self._comprobar(con, 4000000.0, 480000.0)
+        self.assertLess(abs(self._total(con, 'CO_CES_AJUSTE')), 1.0)
+        self.assertLess(abs(self._total(con, 'CO_CES_INT_AJUSTE')), 1.0)
+        self.assertFalse(self._aviso(con))
+        nombres = con.l10n_co_calculo_ids.mapped('name')
+        self.assertIn('Cesantías provisionadas fuera del sistema (novedad)', nombres)
+        with self.assertRaisesRegex(UserError, 'no puede ser negativa'):
+            self._cesantias(contrato, novedades=[('CO_CES_PROV_EXT', -1.0)])
+
+    # ── la bonificación salarial cambia la base ──
+    def _bonificacion(self, contrato, **extra):
+        return self._recibo(contrato, date(2026, 12, 1), date(2026, 12, 31), estructura=self.bonificacion, novedades=[('CO_BON_VALOR', 600000.0)], **extra)
+
+    def test_una_bonificacion_salarial_despues_de_las_cesantias_se_detiene_y_la_no_salarial_no(self):
+        contrato = self._trabajador()
+        self._meses(contrato, range(1, 13))
+        antes = self._bonificacion(contrato, l10n_co_ne_is_salarial=True)
+        recibo = self._cesantias(contrato)
+        with self.assertRaisesRegex(UserError, 'bonificaciones salariales de ese año sin confirmar'):
+            recibo.action_payslip_done()
+        antes.action_payslip_cancel()
+        self._hecho(recibo)
+        with self.assertRaises(UserError) as error:          # con punto de salvado: el intento no deja un borrador que quede pendiente en el mes
+            self._bonificacion(contrato, l10n_co_ne_is_salarial=True)
+        self.assertIn('hace parte de su base', error.exception.args[0])
+        self.assertTrue(self._total(self._bonificacion(contrato, l10n_co_ne_is_salarial=False), 'CO_BON_VALOR'))
 

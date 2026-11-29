@@ -18,6 +18,19 @@
             <field name="country_id" ref="base.co"/>
         </record>
 
+        <!-- Q-78: lo ya provisionado fuera del sistema en el año (meses antes de usarlo o saldos iniciales): lo resta el ajuste de las cesantías anuales. Sin regla. -->
+        <record id="input_co_ces_prov_ext" model="hr.payslip.input.type">
+            <field name="name">Cesantías provisionadas fuera del sistema (cesantías anuales)</field>
+            <field name="code">CO_CES_PROV_EXT</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
+        <record id="input_co_int_ces_prov_ext" model="hr.payslip.input.type">
+            <field name="name">Intereses de cesantías provisionados fuera del sistema (cesantías anuales)</field>
+            <field name="code">CO_INT_CES_PROV_EXT</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
         <record id="hr_payroll_structure_co_prima" model="hr.payroll.structure">
             <field name="name">Prima de Servicios - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
@@ -1300,7 +1313,7 @@ result = payslip._ne_neto_redondeado(result_rules, 'DEV')
             <field name="country_id" ref="base.co"/>
             <field name="use_worked_day_lines" eval="False"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces')), (4, ref('input_co_ces_prov_ext')), (4, ref('input_co_int_ces_prov_ext'))]"/>
         </record>
 
         <!-- ==================== CO_CES_VALOR ==================== -->
@@ -1372,7 +1385,7 @@ result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_VALOR', 'CO_PROV_CES
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
-# Solo contabilidad: lo liquidado menos lo que las nóminas confirmadas del año provisionaron (CO_PROV_CESANTIAS). Positivo: falta provisión (gasto); negativo: sobra (el asiento se invierte).
+# Solo contabilidad: lo liquidado menos lo provisionado en el año, en las nóminas confirmadas y en la novedad de lo provisionado fuera del sistema (CO_PROV_CESANTIAS). Positivo: falta provisión (gasto); negativo: sobra (el asiento se invierte).
 result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_VALOR', 'CO_PROV_CESANTIAS')
             </field>
             <field name="l10n_co_ne_ajustable" eval="False"/>
@@ -1396,7 +1409,7 @@ result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_INT', 'CO_PROV_INT_C
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
-# Solo contabilidad: lo liquidado menos lo que las nóminas confirmadas del año provisionaron (CO_PROV_INT_CES). Positivo: falta provisión (gasto); negativo: sobra (el asiento se invierte).
+# Solo contabilidad: lo liquidado menos lo provisionado en el año, en las nóminas confirmadas y en la novedad de lo provisionado fuera del sistema (CO_PROV_INT_CES). Positivo: falta provisión (gasto); negativo: sobra (el asiento se invierte).
 result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_INT', 'CO_PROV_INT_CES')
             </field>
             <field name="l10n_co_ne_ajustable" eval="False"/>

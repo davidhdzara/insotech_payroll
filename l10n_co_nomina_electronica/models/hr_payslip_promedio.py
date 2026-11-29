@@ -186,11 +186,13 @@ class HrPayslipPromedio(models.Model):
                     recibo.l10n_co_ne_aviso_variables = recibo._ne_texto_no_causa_cesantias()
                     continue
                 meses, de_que = recibo._ne_meses_faltantes_del_variable()
+                textos = [recibo._ne_texto_meses_del_variable(meses, de_que)] if meses else []
+                textos += recibo._ne_textos_provision_externa()          # Q-78
             except UserError as error:
                 recibo.l10n_co_ne_aviso_variables = error.args[0]
                 continue
-            if meses:
-                recibo.l10n_co_ne_aviso_variables = recibo._ne_texto_meses_del_variable(meses, de_que)
+            if textos:
+                recibo.l10n_co_ne_aviso_variables = ' '.join(textos)
 
     def _ne_validar_meses_del_variable(self):
         """Al confirmar, con «Exigir meses completos para promediar lo variable» en la compañía: no se confirma una prima ni unas cesantías anuales con meses sin recibo ni novedad."""

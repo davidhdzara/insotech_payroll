@@ -17,6 +17,8 @@ from odoo.tools import float_is_zero
 _CONFIRMADOS = ('done', 'paid')
 _ESTRUCTURA = 'l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias'
 _NOVEDAD_VARIABLES = 'CO_VAR_PRIMA_CES'
+# Lo provisionado fuera de Odoo en el año (meses antes de usar el sistema o saldos iniciales): la novedad que completa cada regla de provisión.
+_PROVISION_EXTERNA = {'CO_PROV_CESANTIAS': 'CO_CES_PROV_EXT', 'CO_PROV_INT_CES': 'CO_INT_CES_PROV_EXT'}
 # Reglas de la estructura cuyo asiento necesita las dos cuentas (las cesantías van del pasivo estimado al por pagar al fondo; los ajustes, del gasto al pasivo estimado) y la que solo necesita la de débito (los
 # intereses salen en el neto, cuya cuenta de crédito es la de la regla del neto).
 _CON_LAS_DOS_CUENTAS = ('CO_CES_VALOR', 'CO_CES_AJUSTE', 'CO_CES_INT_AJUSTE')
@@ -171,12 +173,35 @@ class HrPayslipCesantias(models.Model):
             ('date_to', '>=', date(fin.year, 1, 1)), ('date_to', '<=', fin), ('id', 'not in', self.ids)])
         return sum(recibos.line_ids.filtered(lambda l: l.code == codigo).mapped('total'))
 
+    def _ne_cesantias_provision_externa(self, codigo_provision):
+        """Lo provisionado fuera del sistema, digitado en la novedad de la regla de provisión ``codigo_provision``; 0 sin novedad."""
+        self.ensure_one()
+        entradas = self.input_line_ids.filtered(lambda e: e.code == _PROVISION_EXTERNA[codigo_provision])
+        negativas = entradas.filtered(lambda e: e.amount < 0)
+        if negativas:
+            raise UserError(_('La novedad «%(novedad)s» de %(empleado)s es lo ya provisionado fuera del sistema: no puede ser negativa.', novedad=negativas[0].input_type_id.name, empleado=self.employee_id.name))
+        return sum(entradas.mapped('amount'))
+
     def _ne_cesantias_ajuste(self, result_rules, codigo_valor, codigo_provision):
-        """Lo liquidado por ``codigo_valor`` menos lo provisionado en el año por ``codigo_provision``; 0 si el recibo no liquida."""
+        """Lo liquidado por ``codigo_valor`` menos lo provisionado en el año por ``codigo_provision`` (en las nóminas del sistema y, con su novedad, fuera de él); 0 si el recibo no liquida."""
         self.ensure_one()
         if codigo_valor not in result_rules:
             return 0.0
-        return self.company_id.currency_id.round(result_rules[codigo_valor]['total'] - self._ne_cesantias_provisionadas(codigo_provision))
+        provisionado = self._ne_cesantias_provisionadas(codigo_provision) + self._ne_cesantias_provision_externa(codigo_provision)
+        return self.company_id.currency_id.round(result_rules[codigo_valor]['total'] - provisionado)
+
+    def _ne_textos_provision_externa(self):
+        """Aviso de un recibo anual con meses sin nómina en el sistema y sin las novedades de lo provisionado fuera de él: el ajuste llevaría al gasto lo que ya se hubiera provisionado en otra parte."""
+        self.ensure_one()
+        if not (self._ne_es_cesantias_anuales() and self.contract_id and self.date_to and self._ne_solo_colombia() and self._ne_causa_cesantias()):
+            return []
+        variable = self._ne_cesantias_datos()['variable']
+        digitadas = set(self.input_line_ids.mapped('code'))
+        if not variable or not variable['faltan'] or set(_PROVISION_EXTERNA.values()) <= digitadas:
+            return []
+        tipos = self.env['hr.payslip.input.type'].search([('code', 'in', sorted(_PROVISION_EXTERNA.values()))], order='code')
+        return [_('Hay meses sin nómina en el sistema: digite en %(novedades)s lo que ya esté provisionado fuera de él (0 si nada). Sin ese dato el ajuste lleva al gasto todo lo que no esté provisionado aquí.',
+                  novedades=' y '.join('«%s»' % tipo.name for tipo in tipos))]
 
     # ── paradas ──
     def _ne_validar_novedad_de_cesantias(self):
@@ -214,34 +239,42 @@ class HrPayslipCesantias(models.Model):
             motivo = _('su contrato es anterior a la Ley 50 de 1990 (régimen tradicional de cesantías: se liquidan fuera de esta estructura)')
         return _('%(empleado)s no causa cesantías anuales: %(motivo)s. Quite este recibo.', empleado=self.employee_id.name, motivo=motivo)
 
+    def _ne_cambian_las_cesantias(self):
+        """De ``self``, los recibos que cambian las cesantías del año: la nómina general (provisiona y paga sueldo) y la bonificación salarial (hace parte de la base)."""
+        general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
+        bonificacion = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_bonificacion')
+        return self.filtered(lambda r: r.struct_id == general or (r.struct_id == bonificacion and r.l10n_co_ne_is_salarial))
+
     def _ne_validar_nomina_tras_cesantias(self):
-        """Con las cesantías del año ya confirmadas no se calcula ni se confirma otra nómina general de ese año: volvería a provisionar lo que las cesantías ya liquidaron y ajustaron."""
+        """Con las cesantías del año ya confirmadas no se calcula ni se confirma otra nómina general de ese año (volvería a provisionar lo que las cesantías ya liquidaron y ajustaron) ni una bonificación salarial (cambia su base)."""
         general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         anual = self.env.ref(_ESTRUCTURA)
-        for recibo in self.filtered(lambda r: r.struct_id == general and r.contract_id and r.date_to and not r.credit_note and not r.l10n_co_ne_is_adjustment):
+        for recibo in self._ne_cambian_las_cesantias().filtered(lambda r: r.contract_id and r.date_to and not r.credit_note and not r.l10n_co_ne_is_adjustment):
             anio = recibo.date_to.year
             cesantias = self.sudo().search([
                 ('contract_id', '=', recibo.contract_id.id), ('company_id', '=', recibo.company_id.id), ('struct_id', '=', anual.id), ('state', 'in', _CONFIRMADOS),
                 ('credit_note', '=', False), ('date_to', '>=', date(anio, 1, 1)), ('date_to', '<=', date(anio, 12, 31))]).filtered(lambda r: not r._ne_rete_reembolsado(self.browse()))
             if cesantias:
+                datos = {'anio': anio, 'empleado': recibo.employee_id.name, 'cesantias': ', '.join(c.number or c.name for c in cesantias)}
+                if recibo.struct_id == general:
+                    raise UserError(_(
+                        'Las cesantías de %(anio)s de %(empleado)s ya están liquidadas en %(cesantias)s: esta nómina volvería a provisionarlas. Reembolse ese recibo (y confirme el reembolso), confirme la nómina y vuelva a liquidar las cesantías.', **datos))
                 raise UserError(_(
-                    'Las cesantías de %(anio)s de %(empleado)s ya están liquidadas en %(cesantias)s: esta nómina volvería a provisionarlas. Reembolse ese recibo (y confirme el reembolso), confirme la nómina y vuelva a liquidar las cesantías.',
-                    anio=anio, empleado=recibo.employee_id.name, cesantias=', '.join(c.number or c.name for c in cesantias)))
+                    'Las cesantías de %(anio)s de %(empleado)s ya están liquidadas en %(cesantias)s y esta bonificación salarial hace parte de su base. Reembolse ese recibo (y confirme el reembolso), confirme la bonificación y vuelva a liquidar las cesantías.', **datos))
 
     def _ne_validar_causa_cesantias(self):
-        """No se confirma un recibo anual de quien no causa cesantías ni con nóminas de ese año sin confirmar (su provisión quedaría fuera del ajuste y se causaría otra vez). Dos recibos anuales del mismo año ya los detiene el control de periodos cruzados."""
+        """No se confirma un recibo anual de quien no causa cesantías ni con nóminas o bonificaciones salariales de ese año sin confirmar (su provisión y su base quedarían fuera). Dos recibos anuales del mismo año ya los detiene el control de periodos cruzados."""
         recibos = self.filtered(lambda r: r._ne_es_cesantias_anuales() and not r.credit_note and r.contract_id)
         avisos = [r._ne_texto_no_causa_cesantias() for r in recibos if not r._ne_causa_cesantias()]
         if avisos:
             raise UserError('\n'.join(avisos))
-        general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         for recibo in recibos:
             sin_confirmar = self.sudo().search([
-                ('contract_id', '=', recibo.contract_id.id), ('company_id', '=', recibo.company_id.id), ('struct_id', '=', general.id), ('state', 'in', ('draft', 'verify')),
-                ('credit_note', '=', False), ('date_to', '>=', date(recibo.date_to.year, 1, 1)), ('date_to', '<=', date(recibo.date_to.year, 12, 31))])
+                ('contract_id', '=', recibo.contract_id.id), ('company_id', '=', recibo.company_id.id), ('state', 'in', ('draft', 'verify')), ('credit_note', '=', False),
+                ('date_to', '>=', date(recibo.date_to.year, 1, 1)), ('date_to', '<=', date(recibo.date_to.year, 12, 31))])._ne_cambian_las_cesantias()
             if sin_confirmar:
                 raise UserError(_(
-                    'No se pueden confirmar las cesantías de %(anio)s de %(empleado)s: hay nóminas de ese año sin confirmar: %(recibos)s. Confírmelas si ya se pagaron, o cancélelas.', anio=recibo.date_to.year,
+                    'No se pueden confirmar las cesantías de %(anio)s de %(empleado)s: hay recibos de nómina o bonificaciones salariales de ese año sin confirmar: %(recibos)s. Confírmelos si ya se pagaron, o cancélelos.', anio=recibo.date_to.year,
                     empleado=recibo.employee_id.name, recibos=', '.join(r.number or r.name for r in sin_confirmar)))
 
     def _ne_validar_fondo_de_cesantias(self):

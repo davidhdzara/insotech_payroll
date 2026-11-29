@@ -178,6 +178,10 @@ class L10nCoPayslipCalculo(models.Model):
             if anual:
                 valores.append(fila(_('Cesantías provisionadas en el año'), recibo._ne_cesantias_provisionadas('CO_PROV_CESANTIAS')))
                 valores.append(fila(_('Intereses provisionados en el año'), recibo._ne_cesantias_provisionadas('CO_PROV_INT_CES')))
+                for codigo, nombre in (('CO_PROV_CESANTIAS', _('Cesantías provisionadas fuera del sistema (novedad)')), ('CO_PROV_INT_CES', _('Intereses provisionados fuera del sistema (novedad)'))):
+                    externo = recibo._ne_cesantias_provision_externa(codigo)
+                    if externo:
+                        valores.append(fila(nombre, externo))
         if not hay_promedio:
             return valores
         valores.append({'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section',
