@@ -194,6 +194,7 @@ class HrSalaryRule(models.Model):
             ('employee_afp', 'AFP del empleado'),
             ('employee_ccf', 'Caja de compensación del empleado'),
             ('employee_cesantias', 'Fondo de cesantías del empleado'),
+            ('liquidation_cesantias', 'Fondo de las cesantías anteriores que paga la liquidación'),
             ('company_arl', 'ARL de la compañía'),
             ('company_sena', 'SENA de la compañía'),
             ('company_icbf', 'ICBF de la compañía'),
@@ -442,7 +443,7 @@ class HrSalaryRule(models.Model):
         'CO_LIQ_SALARIOS': 'salario', 'CO_LIQ_VACACIONES': 'vacaciones',
         'CO_LIQ_PRIMA': 'prestacion', 'CO_LIQ_CESANTIAS': 'prestacion',
         'CO_LIQ_INT_CES': 'prestacion', 'CO_LIQ_INDEMNIZACION': 'indemnizacion',
-        'CO_LIQ_VAC_DISFRUTADAS': 'salario', 'CO_LIQ_LIC_REM': 'salario',
+        'CO_LIQ_VAC_DISFRUTADAS': 'salario', 'CO_LIQ_LIC_REM': 'salario', 'CO_LIQ_CES_ANT': 'prestacion',
     }
 
     # Codigo de regla (identificador interno del modulo, no un valor
@@ -454,6 +455,7 @@ class HrSalaryRule(models.Model):
         'CO_FSP': 'employee_afp',
         'CO_CCF_CIA': 'employee_ccf',
         'CO_CES_VALOR': 'employee_cesantias',
+        'CO_LIQ_CES_ANT': 'liquidation_cesantias',
         'CO_ARL_CIA': 'company_arl',
         'CO_SENA_CIA': 'company_sena', 'CO_ICBF_CIA': 'company_icbf',
         'CO_RETEFUENTE': 'company_dian', 'CO_PRIMA_RETE': 'company_dian',

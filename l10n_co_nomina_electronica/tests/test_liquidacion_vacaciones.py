@@ -49,7 +49,8 @@ class TestLiquidacionVacaciones(TransactionCase):
             'name': 'Liquidación %s' % employee.name, 'employee_id': employee.id,
             'contract_id': contract.id, 'company_id': self.company.id,
             'struct_id': self.liquidacion.id,
-            'date_from': contract.date_start, 'date_to': date_to})
+            'date_from': contract.date_start, 'date_to': date_to,
+            'l10n_co_ne_liq_ces_fuera': True})          # Q-134: las cesantías de 2025 se consignaron fuera del sistema
 
     def _previo(self, employee, contract, state='done', dias_input=0.0, monto_comp=0.0):
         slip = self.env['hr.payslip'].create({

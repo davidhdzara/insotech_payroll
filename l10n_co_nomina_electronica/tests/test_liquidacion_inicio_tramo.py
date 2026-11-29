@@ -42,7 +42,8 @@ class TestLiquidacionInicioTramo(TransactionCase):
         return self.env['hr.payslip'].create({
             'name': 'Liquidación Inicio Tramo', 'employee_id': self.contract.employee_id.id,
             'contract_id': self.contract.id, 'company_id': self.company.id,
-            'struct_id': struct.id, 'date_from': date_from, 'date_to': date_to})
+            'struct_id': struct.id, 'date_from': date_from, 'date_to': date_to,
+            'l10n_co_ne_liq_ces_fuera': True})          # Q-134: las cesantías de 2025 se consignaron fuera del sistema (la nómina no usa el campo)
 
     def test_vacaciones_con_date_from_distinto_del_ingreso_falla_con_aviso(self):
         slip = self._recibo(self.liquidacion, date(2025, 12, 1))

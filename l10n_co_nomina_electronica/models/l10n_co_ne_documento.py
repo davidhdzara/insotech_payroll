@@ -1659,9 +1659,9 @@ class L10nCoNeDocumento(models.Model):
             except UserError as error:
                 diferencias.append({'recibo': recibo, 'dev': 0.0, 'ded': 0.0, 'neto': 0.0, 'motivo': str(error)})
                 continue
-            dev = desglose['devengado'] - dev_xml
+            dev = desglose['devengado'] - desglose['anterior'] - dev_xml          # Q-134
             ded = desglose['deducciones'] - ded_xml
-            neto = desglose['neto'] + desglose['consignado'] - (dev_xml - ded_xml)          # Q-78: las cesantías van en el XML y no en el neto
+            neto = desglose['neto'] + desglose['consignado'] - desglose['anterior'] - (dev_xml - ded_xml)          # Q-78: van en el XML y no en el neto; Q-134: van en el neto y no en este XML
             if max(abs(dev), abs(ded), abs(neto)) >= self._NE_UMBRAL_CONCILIACION:
                 diferencias.append({'recibo': recibo, 'dev': dev, 'ded': ded, 'neto': neto, 'motivo': False})
         return diferencias

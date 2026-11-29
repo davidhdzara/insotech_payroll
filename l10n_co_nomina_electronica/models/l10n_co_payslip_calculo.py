@@ -134,7 +134,24 @@ class L10nCoPayslipCalculo(models.Model):
             if clave == 'bases':
                 valores.extend(self._fila_del_exceso(recibo, siguiente))
         valores.extend(self._filas_del_promedio(recibo, siguiente))
+        valores.extend(self._filas_de_cesantias_anteriores(recibo, siguiente))          # Q-134
         return valores
+
+    @api.model
+    def _filas_de_cesantias_anteriores(self, recibo, siguiente):
+        """Q-134: lo que la liquidación dice de las cesantías de años anteriores (pagadas aquí y sus intereses, consignadas, mora). Fuera del cálculo, solo si la hoja está al día."""
+        try:
+            if not recibo._ne_es_liquidacion():
+                return []
+            if not (recibo.env.context.get('ne_calculando') or (recibo.l10n_co_ne_huella_calculo and recibo.l10n_co_ne_huella_calculo == recibo._ne_huella_calculo())):
+                return []
+            textos = recibo._ne_liq_textos_ces_anteriores()
+        except UserError:
+            return []
+        if not textos:
+            return []
+        return [{'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section', 'name': _('Cesantías de años anteriores')}] + [
+            {'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_note', 'name': texto} for texto in textos]
 
     @api.model
     def _filas_del_promedio(self, recibo, siguiente):
@@ -144,7 +161,7 @@ class L10nCoPayslipCalculo(models.Model):
         try:
             cesantias = recibo._ne_es_cesantias_anuales() or recibo._ne_es_liquidacion()          # Q-78
             if cesantias:
-                if recibo._ne_cesantias_huella() is None:
+                if not (recibo._ne_causa_cesantias() if recibo._ne_es_cesantias_anuales() else recibo._ne_liq_causa_cesantias()):
                     return []
             elif not recibo._ne_aplica_promedio_variable():
                 return []

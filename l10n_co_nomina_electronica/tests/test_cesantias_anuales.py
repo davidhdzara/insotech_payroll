@@ -491,3 +491,12 @@ class TestCesantiasAnuales(TestRetefuenteMes):
         self.assertIn('hace parte de su base', error.exception.args[0])
         self.assertTrue(self._total(self._bonificacion(contrato, l10n_co_ne_is_salarial=False), 'CO_BON_VALOR'))
 
+    def test_el_aprendiz_que_causa_cesantias_tambien_avisa_de_la_provision_externa(self):
+        smmlv = self.env['hr.rule.parameter']._get_parameter_from_code('l10n_co_smmlv', date(2026, 1, 1))
+        practica = self._trabajador(salario=smmlv, l10n_co_pila_tipo_cotizante='01', l10n_co_ne_contract_type='4')
+        recibo = self._cesantias(practica)
+        self.assertTrue(self._total(recibo, 'CO_CES_VALOR'), 'Premisa: la práctica causa cesantías')
+        self.assertIn('provisionado fuera de él', self._aviso(recibo))
+        con = self._cesantias(practica, novedades=[(codigo, 0.0) for codigo in _EXTERNAS])
+        self.assertFalse(self._aviso(con))
+

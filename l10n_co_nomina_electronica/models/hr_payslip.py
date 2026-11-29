@@ -1149,6 +1149,7 @@ class HrPayslip(models.Model):
         con_huella._ne_liq_validar_mes()                # P0: la liquidación sabe qué días del mes están pagados, o no se calcula
         con_huella._ne_validar_periodo_de_cesantias()   # Q-78
         con_huella._ne_validar_fondo_de_cesantias()     # Q-78
+        con_huella._ne_liq_validar_ces_anteriores()     # Q-134
         cifras_retencion = {}
         for company in self.company_id:
             recibos = self.filtered(lambda s, c=company: s.company_id == c).with_company(company)
@@ -1166,6 +1167,7 @@ class HrPayslip(models.Model):
             recibos.with_context(ne_calculando=True)._ne_regenerar_conceptos()          # CC-12: la huella nueva aún no está guardada
         colombia._ne_validar_terceros_deducciones()
         con_huella._ne_rete_guardar_cifras(cifras_retencion)
+        con_huella._ne_liq_registrar_ces_anteriores()   # Q-134
         con_huella._ne_guardar_huella()                 # solo si TODO el calculo termino: un error antes de aqui deja la huella anterior
         return res
 
@@ -1813,6 +1815,13 @@ class HrPayslip(models.Model):
             return [(f.partner_id, f.amount) for f in filas]
         if origen == 'employee_ccf':
             return [(self.employee_id._ne_caja_compensacion(), 1.0)]
+        if origen == 'liquidation_cesantias':          # Q-134: el fondo con que quedó cada recibo anual, no el de la ficha
+            anteriores = self.sudo().l10n_co_ne_liq_ces_ids
+            sin_fondo = anteriores.filtered(lambda r: not r.l10n_co_ne_ces_fondo_id)
+            if sin_fondo or not anteriores:
+                raise UserError(_('No se puede contabilizar «%(recibo)s»: no se conoce el fondo de las cesantías anteriores que paga (%(anuales)s). Recalcule la liquidación.', recibo=self.display_name,
+                                  anuales=', '.join(sin_fondo.mapped('display_name')) or _('sin recibos anuales')))
+            return [(anual.l10n_co_ne_ces_fondo_id, anual.l10n_co_ne_ces_valor) for anual in anteriores]
         modelo, campo = self._NE_TERCERO_ORIGEN_CAMPO[origen]
         partner = self[modelo][campo]
         if not partner:
@@ -1986,6 +1995,7 @@ class HrPayslip(models.Model):
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_causa_cesantias()       # Q-78
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_fondo_de_cesantias()       # Q-78
         colombia._ne_validar_cuentas_de_cesantias()          # Q-78
+        colombia._ne_validar_cuentas_de_cesantias_anteriores()          # Q-134
         colombia._ne_validar_pacto_no_salarial()
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
@@ -1994,6 +2004,7 @@ class HrPayslip(models.Model):
         sin_confirmar._ne_liq_validar_nomina_posterior()          # P0: no se paga dos veces lo que una liquidación confirmada cerró
         sin_confirmar._ne_validar_nomina_tras_cesantias()         # Q-78
         sin_confirmar._ne_liq_validar_mes()                       # P0: la liquidación se comprueba otra vez al confirmar
+        sin_confirmar._ne_liq_validar_ces_anteriores()            # Q-134
         colombia._ne_validar_hoja_al_dia()        # C-24: despues de las anteriores y antes de crear el asiento o cambiar el estado
         colombia._ne_validar_dias_de_prestaciones()        # Q-19: prima o vacaciones compensadas en pesos exigen sus dias
         colombia._ne_validar_retencion_conjunto()  # R-2: la retencion del mes no ve los recibos que se confirman a la vez
@@ -2732,6 +2743,7 @@ class HrPayslip(models.Model):
         retencion = deducido('retencion')
         neto = self._ne_pdf_neto()
         consignado = sum(lineas.filtered(lambda l: l.category_id.code == 'CES_FONDO').mapped('total'))          # Q-78: se paga al fondo, no al empleado
+        anterior = sum(lineas.filtered(lambda l: l.category_id.code == 'CES_PAGO_ANT').mapped('total'))          # Q-134: se paga ahora, se informó en diciembre
         return {
             'recibo': self,
             'origen': self.struct_id.name,
@@ -2745,6 +2757,7 @@ class HrPayslip(models.Model):
             'otras_deducciones': deducciones - salud - pension - fsp - retencion,
             'neto': neto,
             'consignado': consignado,
+            'anterior': anterior,
             'diferencia': devengado - deducciones - neto - consignado,
         }
 

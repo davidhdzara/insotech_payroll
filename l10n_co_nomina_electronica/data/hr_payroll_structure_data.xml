@@ -100,6 +100,14 @@ fuera de categories['DEV']/['PREST'].</field>
             <field name="l10n_co_ne_seccion_concepto">devengados</field>
         </record>
 
+        <record id="hr_salary_rule_category_cesantias_pagadas" model="hr.salary.rule.category">
+            <field name="name">Cesantías de años anteriores pagadas al trabajador</field>
+            <field name="code">CES_PAGO_ANT</field>
+            <field name="note">Q-134 (Ley 50/1990 art. 99 num. 4): al terminar el contrato, cesantías de recibos anuales sin consignar que se pagan al trabajador. Entran al neto; no son devengado del periodo (ya se informaron
+por devengo en diciembre): sin parent_id, fuera de categories['DEV'].</field>
+            <field name="l10n_co_ne_seccion_concepto">devengados</field>
+        </record>
+
         <record id="hr_salary_rule_category_totales_display" model="hr.salary.rule.category">
             <field name="name">Totales (solo display)</field>
             <field name="code">TOT_DISPLAY</field>
