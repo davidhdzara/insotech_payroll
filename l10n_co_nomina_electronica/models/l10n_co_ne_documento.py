@@ -1020,6 +1020,21 @@ class L10nCoNeDocumento(models.Model):
         self.ensure_one()
         return bool(self.is_adjustment and self.adjustment_type == '2')
 
+    def _ne_texto_nota_sin_pago(self):
+        """Q-36 (decisión del TL): en una nota «Reemplazar» que todavía se puede generar, el motivo de cada recibo de la cadena sin fecha de pago (con cualquiera de las dos fuentes) y cómo sale de la nota el que no se pagará; vacío si no hay ninguno."""
+        self.ensure_one()
+        if not (self.is_adjustment and not self._ne_es_nota_eliminar() and self.state in (False, 'invoice_rejected') and self.company_id.l10n_co_ne_fuente_fecha_pago):
+            return ''
+        motivos = []
+        for recibo in self.sudo()._ne_recibos_para_xml().sorted('date_to'):      # solo lectura (las fechas pueden salir de asientos que quien opera la nómina no ve)
+            try:
+                recibo._ne_fechas_pago()
+            except UserError as error:
+                motivos.append(error.args[0])
+        if not motivos:
+            return ''
+        return _('%s Un recibo que no se pagará en ese mes sale de la nota al cancelarlo.', ' '.join(motivos))
+
     # ──────────────────────────────────────────────────────────────────
     # Pagos vigentes (clase A, .335): ningún XML se genera ni se envía con un pago anulado
     # ──────────────────────────────────────────────────────────────────
@@ -1197,7 +1212,13 @@ class L10nCoNeDocumento(models.Model):
         if self._ne_es_nota_eliminar():
             fechas = [str(self.period)]          # <Eliminar> no lleva FechasPagos; la fusión solo exige que haya una: un pago anulado no impide eliminar
         else:
-            fechas = sorted({str(f) for slip in recibos for f in slip._ne_fechas_pago()})
+            try:
+                fechas = sorted({str(f) for slip in recibos for f in slip._ne_fechas_pago()})
+            except UserError:
+                sin_pago = self._ne_texto_nota_sin_pago()      # Q-36: en una nota se dice además cómo sale de ella
+                if not sin_pago:
+                    raise
+                raise UserError(sin_pago) from None
         datos_recibos = [slip._collect_payslip_data() for slip in recibos]
         try:
             datos = documento_merge.fusionar_documento(
@@ -1517,7 +1538,8 @@ class L10nCoNeDocumento(models.Model):
                 'La DIAN rechazó el XML vigente del documento "%s". Corrija los datos y use «Enviar y Procesar», '
                 'que genera el XML otra vez: el mismo XML no se reenvía.', self.display_name))
         if self.etapa != 'ready' or not (self.cune and self.consecutive and self.xml_attachment_id):
-            raise UserError(_('Genere el XML del documento "%s" antes de enviarlo.', self.display_name))
+            falta = _('Genere el XML del documento "%s" antes de enviarlo.', self.display_name)
+            raise UserError(' '.join(filter(None, [falta, self._ne_texto_nota_sin_pago()])))
         if comprobar_pagos:
             self._ne_exigir_pagos_vigentes(contra_el_xml=True)
         # .304 (doc 77, A): el número de este documento no pudo haber viajado ya en otro (p. ej. tras restaurar o mover la secuencia).
