@@ -141,6 +141,10 @@
                                     <label for="l10n_co_ne_journal_bonificacion_id" class="col-lg-5 o_light_label" string="Bonificaciones Extraordinarias"/>
                                     <field name="l10n_co_ne_journal_bonificacion_id"/>
                                 </div>
+                                <div class="row mt8">
+                                    <label for="l10n_co_ne_journal_cesantias_id" class="col-lg-5 o_light_label" string="Cesantías Anuales"/>
+                                    <field name="l10n_co_ne_journal_cesantias_id"/>
+                                </div>
                             </div>
                         </setting>
                         <setting string="Cuentas Contables por Regla Salarial" help="52+ reglas salariales, cada una con su cuenta de débito/crédito -- se administran en su propia pantalla, no caben como campos individuales aquí (mismo criterio que Contabilidad con su plan de cuentas completo).">

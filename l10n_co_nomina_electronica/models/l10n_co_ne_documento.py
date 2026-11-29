@@ -322,10 +322,16 @@ class L10nCoNeDocumento(models.Model):
         dominio = [('company_id', '=', company.id), ('employee_id', '=', employee.id),
                    ('state', 'in', ('done', 'paid')), ('credit_note', '=', False),
                    ('l10n_co_ne_is_adjustment', '=', False)]
+        # Q-78: las cesantías anuales entran por devengo, en diciembre del año que liquidan, aunque se paguen en enero.
+        cesantias = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias')
+        sin_devengo = dominio + [('struct_id', '!=', cesantias.id)]
         if company.l10n_co_ne_fuente_fecha_pago == 'recibo':
-            return self.env['hr.payslip'].search(dominio + [('paid_date', '>=', period), ('paid_date', '<=', fin)])
-        candidatos = self.env['hr.payslip'].search(dominio)
-        return candidatos.filtered(lambda s: s._ne_fechas_segun_contabilidad() and period <= s._ne_fechas_segun_contabilidad()[0] <= fin)
+            recibos = self.env['hr.payslip'].search(sin_devengo + [('paid_date', '>=', period), ('paid_date', '<=', fin)])
+        else:
+            recibos = self.env['hr.payslip'].search(sin_devengo).filtered(lambda s: s._ne_fechas_segun_contabilidad() and period <= s._ne_fechas_segun_contabilidad()[0] <= fin)
+        if period.month == 12:
+            recibos |= self.env['hr.payslip'].search(dominio + [('struct_id', '=', cesantias.id), ('date_to', '>=', period.replace(day=1, month=1)), ('date_to', '<=', fin)])
+        return recibos
 
     @api.model
     def _ne_motivo_no_entra(self, slip):
@@ -1631,7 +1637,7 @@ class L10nCoNeDocumento(models.Model):
                 continue
             dev = desglose['devengado'] - dev_xml
             ded = desglose['deducciones'] - ded_xml
-            neto = desglose['neto'] - (dev_xml - ded_xml)
+            neto = desglose['neto'] + desglose['consignado'] - (dev_xml - ded_xml)          # Q-78: las cesantías van en el XML y no en el neto
             if max(abs(dev), abs(ded), abs(neto)) >= self._NE_UMBRAL_CONCILIACION:
                 diferencias.append({'recibo': recibo, 'dev': dev, 'ded': ded, 'neto': neto, 'motivo': False})
         return diferencias

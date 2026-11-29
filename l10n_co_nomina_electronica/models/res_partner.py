@@ -25,6 +25,7 @@ class ResPartner(models.Model):
         selection=[
             ('eps', 'EPS'),
             ('afp', 'AFP / Fondo de Pensiones'),
+            ('cesantias', 'Fondo de cesantías'),
             ('arl', 'ARL'),
             ('ccf', 'Caja de Compensación Familiar'),
             ('sena', 'SENA'),

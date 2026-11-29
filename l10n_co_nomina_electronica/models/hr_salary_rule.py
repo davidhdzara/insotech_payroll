@@ -193,6 +193,7 @@ class HrSalaryRule(models.Model):
             ('employee_eps', 'EPS del empleado'),
             ('employee_afp', 'AFP del empleado'),
             ('employee_ccf', 'Caja de compensación del empleado'),
+            ('employee_cesantias', 'Fondo de cesantías del empleado'),
             ('company_arl', 'ARL de la compañía'),
             ('company_sena', 'SENA de la compañía'),
             ('company_icbf', 'ICBF de la compañía'),
@@ -452,6 +453,7 @@ class HrSalaryRule(models.Model):
         'CO_PENSION_EMP': 'employee_afp', 'CO_PENSION_CIA': 'employee_afp',
         'CO_FSP': 'employee_afp',
         'CO_CCF_CIA': 'employee_ccf',
+        'CO_CES_VALOR': 'employee_cesantias',
         'CO_ARL_CIA': 'company_arl',
         'CO_SENA_CIA': 'company_sena', 'CO_ICBF_CIA': 'company_icbf',
         'CO_RETEFUENTE': 'company_dian', 'CO_PRIMA_RETE': 'company_dian',
@@ -515,6 +517,7 @@ class HrSalaryRule(models.Model):
         'hr_payroll_structure_co_liquidacion': 'CO_LIQ_NETO',
         'hr_payroll_structure_co_prima': 'CO_PRIMA_NETO',
         'hr_payroll_structure_co_bonificacion': 'CO_BON_NETO',
+        'hr_payroll_structure_co_cesantias': 'CO_CES_NETO',
     }
     _NE_FORMULA_NETO = "result = result_rules['%(codigo)s']['total'] if '%(codigo)s' in result_rules else 0.0"
 

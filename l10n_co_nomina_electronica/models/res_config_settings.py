@@ -52,6 +52,7 @@ _NE_STRUCTURE_JOURNAL_FIELDS = {
     'l10n_co_ne_journal_prima_id': 'l10n_co_nomina_electronica.hr_payroll_structure_co_prima',
     'l10n_co_ne_journal_liquidacion_id': 'l10n_co_nomina_electronica.hr_payroll_structure_co_liquidacion',
     'l10n_co_ne_journal_bonificacion_id': 'l10n_co_nomina_electronica.hr_payroll_structure_co_bonificacion',
+    'l10n_co_ne_journal_cesantias_id': 'l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias',
 }
 
 
@@ -134,6 +135,7 @@ class ResConfigSettings(models.TransientModel):
     l10n_co_ne_journal_prima_id = fields.Many2one('account.journal', string='Diario — Prima de Servicios')
     l10n_co_ne_journal_liquidacion_id = fields.Many2one('account.journal', string='Diario — Liquidación de Contrato')
     l10n_co_ne_journal_bonificacion_id = fields.Many2one('account.journal', string='Diario — Bonificaciones Extraordinarias')
+    l10n_co_ne_journal_cesantias_id = fields.Many2one('account.journal', string='Diario — Cesantías Anuales')
 
     def get_values(self):
         res = super().get_values()

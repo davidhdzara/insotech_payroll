@@ -23,8 +23,8 @@ class HrPayslipPromedio(models.Model):
     _inherit = 'hr.payslip'
 
     l10n_co_ne_aviso_variables = fields.Char(
-        string='Aviso de meses sin recibo (salario variable)', compute='_compute_ne_aviso_variables',
-        help='Solo para las vistas: aviso de un recibo de prima cuando faltan en el sistema recibos confirmados de meses que entran en el promedio del salario variable. Sale aunque la compañía no exija esos meses para confirmar.')
+        string='Aviso de prima y cesantías', compute='_compute_ne_aviso_variables',
+        help='Solo para las vistas: aviso de un recibo de prima o de cesantías anuales cuando faltan en el sistema recibos confirmados de meses que entran en el promedio del salario variable (sale aunque la compañía no exija esos meses para confirmar), y de un recibo de cesantías de quien no las causa.')
 
     # ── qué recibo promedia y desde cuándo ──────────────────────────────
     def _ne_aplica_promedio_variable(self):
@@ -88,13 +88,14 @@ class HrPayslipPromedio(models.Model):
                     de_novedades += entrada.amount
         return por_fecha, de_novedades
 
-    def _ne_promedio_variable(self, inicio, fin, marca_base, codigo_novedad):
+    def _ne_promedio_variable(self, inicio, fin, marca_base, codigo_novedad, incluir_mes_final=False):
         """Promedio mensual de lo variable del contrato entre ``inicio`` y ``fin``.
 
         Recibos: de nómina y de bonificación del contrato y la compañía, confirmados o pagados, sin reembolsos ni reembolsados, con «Hasta» en la ventana; una bonificación, solo si es salarial y su mes («Hasta») tiene
         días cubiertos por la nómina o el recibo trae la novedad (sin eso inflaría el promedio de los meses cargados). Suman las líneas de las
         reglas marcadas «Se promedia en prestaciones» que además tienen ``marca_base``. Resultado: suma ÷ días servidos × días del mes comercial. Con meses sin recibo de nómina (el mes de ``fin`` no cuenta) el
-        promedio es el de los días cubiertos; con la novedad ``codigo_novedad`` (basta que la línea exista) suma su valor y cuenta todos los días servidos de la ventana."""
+        promedio es el de los días cubiertos; con la novedad ``codigo_novedad`` (basta que la línea exista) suma su valor y cuenta todos los días servidos de la ventana. ``incluir_mes_final``: el mes de ``fin``
+        también debe estar cargado (cesantías anuales: diciembre)."""
         self.ensure_one()
         nomina = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         bonificacion = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_bonificacion')
@@ -118,16 +119,17 @@ class HrPayslipPromedio(models.Model):
         vigente_hasta = self.contract_id.date_end
         mes_del_recibo = fin.replace(day=1)
         faltan, mes = [], inicio.replace(day=1)
-        while mes < mes_del_recibo:
+        tope = fin + timedelta(days=1) if incluir_mes_final else mes_del_recibo
+        while mes < tope:
             ultimo = mes.replace(day=self._ne_dias_en_mes_calendario(mes.year, mes.month))
-            if self._ne_dias_comerciales_del_tramo(max(mes, inicio), min(ultimo, vigente_hasta or ultimo)) - cubiertos:
+            if self._ne_dias_comerciales_del_tramo(max(mes, inicio), min(ultimo, vigente_hasta or ultimo, fin)) - cubiertos:
                 faltan.append(mes)
             mes = ultimo + timedelta(days=1)
 
         corte = max(de_nomina.mapped('date_to'), default=False)
         contados = cubiertos
         if novedad is not None:
-            anterior = mes_del_recibo - timedelta(days=1)
+            anterior = fin if incluir_mes_final else mes_del_recibo - timedelta(days=1)
             corte = max([fecha for fecha in (corte, anterior if anterior >= inicio else False) if fecha], default=fin)
             corte = min(corte, vigente_hasta or corte)
             contados = self._ne_dias_comerciales_del_tramo(inicio, corte)
@@ -152,11 +154,25 @@ class HrPayslipPromedio(models.Model):
         return [round(detalle['total'], 2), round(detalle['dias'], 4), sorted([recibo.id, round(valor, 2)] for recibo, valor in detalle['recibos'])]
 
     # ── meses que faltan: aviso siempre; error al confirmar solo si la compañía lo exige ──
-    def _ne_texto_meses_del_variable(self, meses):
+    def _ne_meses_faltantes_del_variable(self):
+        """``(meses, de qué)`` que le faltan al promedio de este recibo (prima, cesantías anuales o las cesantías de una liquidación) cuando no trae la novedad; ``([], False)`` si no falta o no aplica."""
+        self.ensure_one()
+        anual = self._ne_es_cesantias_anuales()
+        if anual or self._ne_es_liquidacion():
+            if not (self.contract_id and self.date_to and self._ne_solo_colombia() and (self._ne_causa_cesantias() if anual else not self.contract_id.l10n_co_ne_integral_salary and self._ne_regimen_cotizante()['causa_prestaciones'])):
+                return [], False
+            variable, de_que = self._ne_cesantias_datos()['variable'], _('las cesantías (CST, artículo 253)')
+        else:
+            variable, de_que = self._ne_promedio_prima(), _('la prima (CST, artículos 306 y 253)')
+        if not variable or not variable['faltan'] or variable['novedad'] is not None:
+            return [], False
+        return variable['faltan'], de_que
+
+    def _ne_texto_meses_del_variable(self, meses, de_que):
         self.ensure_one()
         nombres = ', '.join(format_date(self.env, mes, date_format='MMMM yyyy') for mes in meses)
-        return _('A %(empleado)s le faltan en el sistema los recibos confirmados de %(meses)s: el promedio de lo variable para la prima (CST, artículos 306 y 253) se calcula solo con los meses cargados. '
-                 'Confirme esos recibos o digite en «Variables no registradas en el sistema (prima y cesantías)» lo pagado en ellos (0 si no hubo).', empleado=self.employee_id.name, meses=nombres)
+        return _('A %(empleado)s le faltan en el sistema los recibos confirmados de %(meses)s: el promedio de lo variable para %(de_que)s se calcula solo con los meses cargados. '
+                 'Confirme esos recibos o digite en «Variables no registradas en el sistema (prima y cesantías)» lo pagado en ellos (0 si no hubo).', empleado=self.employee_id.name, meses=nombres, de_que=de_que)
 
     @api.depends('struct_id', 'contract_id', 'date_from', 'date_to', 'state', 'credit_note', 'company_id', 'input_line_ids', 'input_line_ids.amount', 'input_line_ids.input_type_id')
     def _compute_ne_aviso_variables(self):
@@ -166,20 +182,23 @@ class HrPayslipPromedio(models.Model):
             if not isinstance(recibo.id, int) or recibo.credit_note or recibo.state == 'cancel':
                 continue
             try:
-                detalle = recibo._ne_promedio_prima()
+                if recibo._ne_es_cesantias_anuales() and recibo.contract_id and recibo.date_to and recibo._ne_solo_colombia() and not recibo._ne_causa_cesantias():
+                    recibo.l10n_co_ne_aviso_variables = recibo._ne_texto_no_causa_cesantias()
+                    continue
+                meses, de_que = recibo._ne_meses_faltantes_del_variable()
             except UserError as error:
                 recibo.l10n_co_ne_aviso_variables = error.args[0]
                 continue
-            if detalle['faltan'] and detalle['novedad'] is None:
-                recibo.l10n_co_ne_aviso_variables = recibo._ne_texto_meses_del_variable(detalle['faltan'])
+            if meses:
+                recibo.l10n_co_ne_aviso_variables = recibo._ne_texto_meses_del_variable(meses, de_que)
 
     def _ne_validar_meses_del_variable(self):
-        """Al confirmar, con «Exigir meses completos para promediar lo variable» en la compañía: no se confirma una prima con meses sin recibo ni novedad."""
+        """Al confirmar, con «Exigir meses completos para promediar lo variable» en la compañía: no se confirma una prima ni unas cesantías anuales con meses sin recibo ni novedad."""
         avisos = []
-        for recibo in self.filtered(lambda r: not r.credit_note and r.company_id.l10n_co_ne_exigir_meses_variable):
-            detalle = recibo._ne_promedio_prima()
-            if detalle['faltan'] and detalle['novedad'] is None:
-                avisos.append(recibo._ne_texto_meses_del_variable(detalle['faltan']))
+        for recibo in self.filtered(lambda r: not r.credit_note and r.company_id.l10n_co_ne_exigir_meses_variable and not r._ne_es_liquidacion()):          # la liquidación solo avisa
+            meses, de_que = recibo._ne_meses_faltantes_del_variable()
+            if meses:
+                avisos.append(recibo._ne_texto_meses_del_variable(meses, de_que))
         if avisos:
             raise UserError(_(
                 'No se puede confirmar: la compañía exige completos los meses que entran en el promedio del salario variable (Ajustes > Nómina, «Exigir meses completos para promediar lo variable»).\n%s', '\n'.join(avisos)))

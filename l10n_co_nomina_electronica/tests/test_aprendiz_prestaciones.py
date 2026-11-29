@@ -7,6 +7,7 @@ dejaria sin pagar dias que se restan del sueldo). En ejecucion sobre .321 (QA, f
 
 Contrato desde el 2026-01-01 con sueldo de 1 SMMLV (bajo el tope del auxilio). Prima: julio-diciembre de 2026 (180 dias). Liquidacion: retiro el 2026-08-15."""
 
+import inspect
 from datetime import date
 
 from odoo.exceptions import UserError
@@ -18,7 +19,7 @@ RETIRO = date(2026, 8, 15)
 SIN_LINEA_EN_PRIMA = ('CO_PRIMA_VALOR', 'CO_PRIMA_RETE')
 PRESTACIONES_DE_LIQUIDACION = ('CO_LIQ_PRIMA', 'CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES', 'CO_LIQ_VACACIONES')
 REGLAS_CON_LA_DECISION = ('CO_PRIMA_VALOR', 'CO_LIQ_PRIMA', 'CO_LIQ_CESANTIAS', 'CO_LIQ_VACACIONES')
-REGLAS_CON_AUXILIO = ('CO_AUX_TRANS', 'CO_PRIMA_BASE', 'CO_LIQ_PRIMA', 'CO_LIQ_CESANTIAS')
+REGLAS_CON_AUXILIO = ('CO_AUX_TRANS', 'CO_PRIMA_BASE', 'CO_LIQ_PRIMA')          # Q-78: CO_LIQ_CESANTIAS toma la base (con su auxilio) de _ne_cesantias_datos, que se comprueba aparte
 # (nombre, tipo de cotizante, tipo de contrato)
 LECTIVA = ('Lectiva', '19', '4')
 CON_PRESTACIONES = (('Practica o dual', '01', '4'), ('Dependiente', '01', '2'))
@@ -171,3 +172,9 @@ class TestAprendizPrestaciones(TransactionCase):
                     self.assertNotIn('lectiva', texto, regla.struct_id.name)
                     self.assertNotIn('practica', texto, regla.struct_id.name)
         self.assertEqual(reglas.filtered(lambda r: r.code == 'CO_LIQ_VACACIONES').condition_select, 'python')
+        # Q-78: la base de las cesantías (liquidación y anual) sale de un solo método, que consulta la misma decisión del auxilio.
+        for codigo in ('CO_LIQ_CESANTIAS', 'CO_CES_VALOR'):
+            self.assertIn('_ne_cesantias_datos()', reglas.filtered(lambda r: r.code == codigo).amount_python_compute, codigo)
+        metodo = inspect.getsource(type(self.env['hr.payslip'])._ne_cesantias_datos)
+        self.assertIn("_ne_regimen_cotizante()['paga_auxilio_transporte']", metodo)
+        self.assertNotIn('lectiva', metodo)

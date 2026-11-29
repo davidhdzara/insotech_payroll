@@ -1715,4 +1715,18 @@ consolidado vigente del Anexo (modificado en 2020, 2022 y 2023); el valor de fá
         <field name="rule_parameter_id" ref="rule_parameter_pila_horas_laboradas_tipos"/>
         <field name="date_from" eval="datetime(2024, 1, 1).date()"/>
     </record>
+
+    <!-- Q-78: los contratos celebrados antes de esta fecha siguen el régimen tradicional de cesantías (retroactivo) y no se liquidan en la estructura anual. -->
+    <record id="rule_parameter_cesantias_ley50_desde" model="hr.rule.parameter">
+        <field name="name">Colombia: Contratos con Liquidación Anual de Cesantías (desde)</field>
+        <field name="code">l10n_co_cesantias_ley50_desde</field>
+        <field name="country_id" ref="base.co"/>
+        <field name="description" type="html"><p>Formato del dato: una fecha entre comillas, año-mes-día. La estructura «Cesantías anuales» liquida los contratos que empiezan en esa fecha o después; a los anteriores les avisa que siguen el régimen tradicional
+y no los liquida. De fábrica 1991-01-01: entrada en vigencia de la Ley 50 de 1990 (art. 98, numeral 2). El régimen de un trabajador antiguo que se acogió al nuevo se refleja en la fecha de inicio de su contrato.</p></field>
+    </record>
+    <record id="rule_parameter_cesantias_ley50_desde_v" model="hr.rule.parameter.value">
+        <field name="parameter_value">'1991-01-01'</field>
+        <field name="rule_parameter_id" ref="rule_parameter_cesantias_ley50_desde"/>
+        <field name="date_from" eval="datetime(2024, 1, 1).date()"/>
+    </record>
 </odoo>

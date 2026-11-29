@@ -138,18 +138,26 @@ class L10nCoPayslipCalculo(models.Model):
 
     @api.model
     def _filas_del_promedio(self, recibo, siguiente):
-        """CC-12: de dónde sale el promedio del salario variable que suma a la base de la prima (CST arts. 253 y 306): los recibos leídos con su valor, la novedad de lo no registrado, los días promediados,
+        """CC-12 y Q-78: de dónde sale la base de las cesantías y el promedio del salario variable que suma a la base de la prima o de las cesantías (CST arts. 253 y 306): los recibos leídos con su valor, la novedad de lo no registrado, los días promediados,
         la fecha de corte y los meses sin recibo. Solo si hay algo que explicar. No son líneas del recibo.
         Fuera del cálculo (por ejemplo al actualizar el módulo) solo salen si la hoja se calculó con los datos de hoy: una prima anterior a esta versión no mostraría un promedio que no está en sus líneas."""
         try:
-            if not recibo._ne_aplica_promedio_variable():
+            cesantias = recibo._ne_es_cesantias_anuales() or recibo._ne_es_liquidacion()          # Q-78
+            if cesantias:
+                if recibo._ne_cesantias_huella() is None:
+                    return []
+            elif not recibo._ne_aplica_promedio_variable():
                 return []
             if not (recibo.env.context.get('ne_calculando') or (recibo.l10n_co_ne_huella_calculo and recibo.l10n_co_ne_huella_calculo == recibo._ne_huella_calculo())):
                 return []
-            detalle = recibo._ne_promedio_prima()
+            datos = recibo._ne_cesantias_datos() if cesantias else None
+            detalle = datos['variable'] if cesantias else recibo._ne_promedio_prima()
         except UserError:
             return []                                        # el cálculo y el aviso del recibo dicen qué falta
-        if not (detalle['faltan'] or detalle['novedad'] is not None or any(valor for _recibo, valor in detalle['recibos'])):
+        hay_promedio = bool(detalle) and bool(detalle['faltan'] or detalle['novedad'] is not None or any(valor for _recibo, valor in detalle['recibos']))
+        anual = cesantias and recibo._ne_es_cesantias_anuales()
+        explica_base = cesantias and (anual or hay_promedio or recibo.company_id.currency_id.compare_amounts(datos['salario'], recibo.contract_id.wage) != 0)
+        if not (hay_promedio or explica_base):
             return []
 
         def fila(nombre, valor):
@@ -160,7 +168,20 @@ class L10nCoPayslipCalculo(models.Model):
 
         def fecha(valor):
             return format_date(self.env, valor)
-        valores = [{'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section', 'name': _('Salario variable promediado para la prima')}]
+        valores = []
+        if explica_base:
+            valores.append({'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section', 'name': _('Base de las cesantías (CST, artículo 253)')})
+            valores.append(fila(_('Salario') if recibo.company_id.currency_id.compare_amounts(datos['salario'], recibo.contract_id.wage) == 0 else _('Salario promedio del último año (el sueldo varió en los últimos tres meses)'), datos['salario']))
+            valores.append(fila(_('Auxilio de transporte'), datos['auxilio']))
+            valores.append(fila(_('Promedio mensual de lo variable'), datos['promedio']))
+            valores.append(fila(_('Base de las cesantías'), datos['base']))
+            if anual:
+                valores.append(fila(_('Cesantías provisionadas en el año'), recibo._ne_cesantias_provisionadas('CO_PROV_CESANTIAS')))
+                valores.append(fila(_('Intereses provisionados en el año'), recibo._ne_cesantias_provisionadas('CO_PROV_INT_CES')))
+        if not hay_promedio:
+            return valores
+        valores.append({'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section',
+                        'name': _('Salario variable promediado para las cesantías') if cesantias else _('Salario variable promediado para la prima')})
         for leido, valor in detalle['recibos']:
             valores.append(fila(_('Variable de %(recibo)s (%(desde)s a %(hasta)s)', recibo=leido.number or leido.name, desde=fecha(leido.date_from), hasta=fecha(leido.date_to)), valor))
         if detalle['novedad'] is not None:
