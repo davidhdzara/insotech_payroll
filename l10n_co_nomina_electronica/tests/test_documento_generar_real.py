@@ -309,6 +309,7 @@ class TestDocumentoGenerarReal(TransactionCase):
 
     def _xml_valido(self, documento, archivo='NominaIndividualElectronicaXSDV1.0.6.xsd'):
         documento.action_generar_xml()
+        documento._ne_exigir_pagos_vigentes(contra_el_xml=True)          # Q-96: con datos y redondeos reales, lo recién generado no se detiene al enviar
         xml_bytes = base64.b64decode(documento.xml_attachment_id.datas)
         valido, errores = self._validar_xsd(xml_bytes, archivo)
         self.assertTrue(valido, 'XML invalido contra %s: %s' % (archivo, errores))

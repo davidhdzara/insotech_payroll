@@ -87,6 +87,8 @@ class TestDocumentoXml(DocumentoFixture, TransactionCase):
         # v19: el reembolso nativo queda ligado a su original por ``origin_payslip_id`` y de ahí lo lee ``_ne_liq_reembolsado``.
         self._liquidacion(doc, date(2026, 3, 20), credit_note=True, l10n_co_ne_documento_id=False, origin_payslip_id=liquidacion.id)
         self.assertTrue(liquidacion._ne_liq_reembolsado())
+        self.assertEqual(doc.payslip_ids._ne_fecha_retiro(), '2026-03-20')          # Q-96: pagada y reembolsada no se saca sola (detiene la generación)
+        liquidacion.write({'state': 'validated', 'paid_date': False})
         self.assertEqual(doc.payslip_ids._ne_fecha_retiro(), '')
 
     def test_periodo_de_un_mes_posterior_al_retiro_no_queda_con_el_inicio_despues_del_fin(self):

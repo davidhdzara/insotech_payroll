@@ -1441,8 +1441,12 @@ class HrPayslip(models.Model):
         # Clase A (.335): un recibo de un documento mensual que pierde un pago (anular, borrador, cancelar, lote o cualquier otra escritura) no puede dejar enviable un XML que lo lleva.
         vigilados = self.filtered('l10n_co_ne_documento_id') if self._NE_CAMPOS_DEL_PAGO.intersection(vals) else self.browse()
         antes = {recibo.id: recibo.sudo()._ne_pagos_vigentes() for recibo in vigilados}
+        por_confirmar = (self.filtered(lambda r: r.credit_note and r.state not in ('validated', 'paid'))
+                         if vals.get('state') in ('validated', 'paid') else self.browse())
         res = super().write(vals)
         perdieron = vigilados.filtered(lambda r: not antes[r.id] <= r.sudo()._ne_pagos_vigentes())
+        for reembolso in por_confirmar:          # Q-96: el original queda igual, pero lo que paga ya no puede viajar
+            perdieron |= reembolso.sudo().origin_payslip_id._ne_reembolsos()[0].filtered('l10n_co_ne_documento_id').with_env(self.env)
         if perdieron:
             self.env['l10n.co.ne.documento']._ne_tras_perder_un_pago(perdieron)
         if ('input_line_ids' in vals and self._ne_comandos_cambian_novedades(vals['input_line_ids'])) or (
@@ -2836,8 +2840,8 @@ class HrPayslip(models.Model):
         """``FechaRetiro`` del XML (``''`` si no va): el último «Hasta» de las liquidaciones de contrato que van en ``self`` (los recibos del documento mensual, o el recibo en el XML por recibo). La fecha final
         del contrato NO la decide: un término fijo que se prorroga la traería todos los meses. Una liquidación reembolsada no cuenta. Anexo Técnico V1.0, NIE003 (0-1): solo en el mes en que se presenta el
         retiro; con varios, la última fecha."""
-        liquidaciones = self.filtered(lambda r: r._ne_es_liquidacion() and r.date_to and not r.credit_note
-                                      and not (r.state in ('validated', 'paid') and r._ne_liq_reembolsado()))
+        liquidaciones = self.filtered(lambda r: r._ne_es_liquidacion() and r.date_to and not r.credit_note)
+        liquidaciones -= liquidaciones.filtered(lambda r: r.state in ('validated', 'paid'))._ne_reembolsos()[0]
         return str(max(liquidaciones.mapped('date_to'))) if liquidaciones else ''
 
     def _ne_es_semanal(self):

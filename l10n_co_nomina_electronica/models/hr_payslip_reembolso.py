@@ -7,6 +7,7 @@ Anulado: exactamente un reembolso confirmado ligado, con sus líneas en contrari
 detiene, con su salida."""
 
 from odoo import _, models
+from odoo.exceptions import UserError
 from odoo.tools import float_is_zero, float_round
 
 _CONFIRMADOS = ('validated', 'paid')
@@ -61,6 +62,17 @@ class HrPayslipReembolso(models.Model):
         """Estado «Pagado» o, confirmado, con fecha de pago según la fuente de la compañía (con «Pagos de Contabilidad», un pago conciliado con su neto: un cruce contra el asiento del reembolso no es un pago)."""
         self.ensure_one()
         return self.state == 'paid' or bool(self._ne_pagos_vigentes())
+
+    def _ne_exigir_no_reembolsado(self):
+        """Lo anulado por un reembolso confirmado tampoco viaja por el ciclo por recibo (ni el propio reembolso)."""
+        reembolso = self.filtered('credit_note')[:1]
+        if reembolso:
+            raise UserError(_('«%s» es un reembolso: no se transmite a la DIAN.', reembolso._ne_referencia()))
+        anulados, dudas = self._ne_reembolsos()
+        if anulados:
+            raise UserError(_('%s fue anulado por un reembolso confirmado: no se transmite a la DIAN.', ', '.join('«%s»' % r._ne_referencia() for r in anulados)))
+        if dudas:
+            raise UserError(' '.join(dudas))
 
     # ── los mensajes ─────────────────────────────────────────────────
     def _ne_recibos_con_id(self):
