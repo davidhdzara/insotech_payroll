@@ -86,12 +86,14 @@ class L10nCoPayslipConcepto(models.Model):
     @api.depends_context('lang')
     def _compute_descripcion_repetida(self):
         """Q-75: en una fila calculada que se llama como su regla, «Descripción» repetiría «Concepto» y la vista la deja vacía. El nativo nombra la línea en el idioma del empleado, así que el nombre se compara con el de la regla en ese idioma
-        y en el del usuario. Un nombre propio (el tipo de embargo) se muestra."""
+        y en el del usuario. Un nombre propio (el tipo de embargo) se muestra. Un idioma del empleado que ya no esté activo no se consulta: pedir un nombre en él lanza error y el recibo no abriría."""
+        activos = {codigo for codigo, _nombre in self.env['res.lang'].get_installed()}
         for fila in self:
             regla = fila.salary_rule_id
             repetida = False
             if regla and fila.origen == 'calculado' and not fila.display_type:
-                idiomas = {self.env.lang, fila.slip_id.employee_id.sudo().lang or self.env.lang}
+                del_empleado = fila.slip_id.employee_id.sudo().lang
+                idiomas = {self.env.lang} | ({del_empleado} & activos)
                 repetida = any(fila.name == regla.with_context(lang=idioma).name for idioma in idiomas)
             fila.descripcion_repetida = repetida
 

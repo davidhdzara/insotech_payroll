@@ -184,6 +184,10 @@ class TestConceptosDePago(TransactionCase):
             self.assertTrue(fila.with_context(lang=del_usuario).descripcion_repetida, 'Empleado %s, usuario %s' % (del_empleado, del_usuario))
         fila.with_context(ne_regenerar_conceptos=True).write({'name': 'Nombre propio'})
         self.assertFalse(fila.descripcion_repetida, 'Un nombre distinto al de la regla se muestra')
+        recibo.employee_id.lang = 'fr_FR'
+        self.env['res.lang'].search([('code', '=', 'fr_FR')]).active = False
+        fila.invalidate_recordset(['descripcion_repetida'])
+        self.assertFalse(fila.descripcion_repetida, 'Con el idioma del empleado inactivo no se consulta y el recibo abre')
         self.assertFalse(any(recibo.l10n_co_concepto_ids.filtered('display_type').mapped('descripcion_repetida')), 'Los títulos y las notas se ven')
         agregada = self.Concepto.create({'slip_id': recibo.id, 'salary_rule_id': self.env['hr.salary.rule'].search(
             [('code', '=', 'CO_BONIF_NOSAL'), ('struct_id', '=', self.general.id)], limit=1).id, 'amount': 80000.0})
