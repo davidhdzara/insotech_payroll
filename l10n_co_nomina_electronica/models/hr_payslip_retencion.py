@@ -23,6 +23,7 @@ PARAMETRO_BASE = 'l10n_co_retefuente_base_mes'
 _CLAVES_BASE = ('categorias', 'reglas_excluidas', 'reglas_adicionales_liquidacion')
 # Regla de retención de cada estructura que suma al mes -> orden entre recibos con el mismo «Hasta». La prima tiene su retención aparte.
 _ORDEN = {'CO_BON_RETE': 0, 'CO_RETEFUENTE': 1, 'CO_LIQ_RETE': 2}
+RETENCIONES_APARTE = ('CO_PRIMA_RETE', 'CO_RETIRO_RETE')          # Q-127: prima y retiro, fuera de la retención del mes
 _DIAS_ENTRE_PAGOS = {'bi-weekly': 14, 'weekly': 7, 'daily': 1}
 _CONFIRMADOS = ('done', 'paid')
 _ABIERTOS = ('draft', 'verify')
@@ -188,10 +189,11 @@ class HrPayslipRetencion(models.Model):
             -sum(l.total for l in lineas if l.code in _ORDEN), sum(l.total for l in lineas if l.code == 'CO_EXENTO_PENSION_AFC'))
 
     def _ne_rete_codigos_aporte(self, reglas):
-        """``(códigos de salud, códigos de pensión)`` que descuenta el trabajador: reglas de ``SS_EMP`` por su concepto DIAN. El fondo de solidaridad no entra en esta resta."""
+        """``(códigos de salud, códigos de pensión)`` que descuenta el trabajador: reglas de ``SS_EMP`` por su concepto DIAN. Q-125: el fondo de solidaridad pensional se resta junto con la pensión (E.T. art. 55;
+        Ley 100/1993 art. 20)."""
         return tuple(
-            {regla.code for regla in reglas if regla.l10n_co_ne_dian_concept == concepto and _en_categorias(regla.category_id, ('SS_EMP',))}
-            for concepto in ('Salud', 'FondoPension'))
+            {regla.code for regla in reglas if regla.l10n_co_ne_dian_concept in conceptos and _en_categorias(regla.category_id, ('SS_EMP',))}
+            for conceptos in (('Salud',), ('FondoPension', 'FondoSP')))
 
     def _ne_rete_aportes_de(self, lineas):
         """``(salud, pensión)`` del trabajador efectivamente descontadas en ``lineas`` (positivas; en un reembolso, negativas)."""
@@ -216,6 +218,16 @@ class HrPayslipRetencion(models.Model):
                     reglas=', '.join('«%s» (%s, secuencia %s)' % (r.name, r.code, r.sequence) for r in tarde)))
 
     # ── el cálculo (lo llaman las reglas) ────────────────────────────
+    def _ne_rete_propias(self, result_rules):
+        """``(base, base salarial, salud, pensión)`` de ESTE recibo, de sus líneas ya calculadas: la salud y la pensión (con el fondo de solidaridad) efectivamente descontadas."""
+        self.ensure_one()
+        reglas = self.struct_id.rule_ids
+        base = sum(result_rules[codigo]['total'] for codigo in self._ne_rete_codigos_base(reglas))
+        salariales = {regla.code for regla in reglas if _en_categorias(regla.category_id, ('DEV_SAL',))}
+        ibc = self._ne_rete_ibc(sum(result_rules[codigo]['total'] for codigo in salariales))
+        salud, pension = (-sum(result_rules[codigo]['total'] for codigo in codigos) for codigos in self._ne_rete_codigos_aporte(reglas))
+        return base, ibc, salud, pension
+
     def _ne_resultado_retefuente(self, result_rules):
         """UN solo lugar (H-F1-02) para las reglas de retención de la nómina, la liquidación y la bonificación y sus acumuladores.
 
@@ -225,14 +237,10 @@ class HrPayslipRetencion(models.Model):
         :returns: ``base`` y ``ibc`` propios del recibo; ``retiene`` (si lleva línea de retención); ``a_descontar`` (pesos, nunca negativo); ``exento`` (pensión voluntaria y AFC que este recibo suma al
             acumulado anual) y ``exceso`` (lo que el límite global no dejó deducir)."""
         self.ensure_one()
-        reglas = self.struct_id.rule_ids
-        base = sum(result_rules[codigo]['total'] for codigo in self._ne_rete_codigos_base(reglas))
-        salariales = {regla.code for regla in reglas if _en_categorias(regla.category_id, ('DEV_SAL',))}
-        ibc = self._ne_rete_ibc(sum(result_rules[codigo]['total'] for codigo in salariales))
+        base, ibc, salud, pension = self._ne_rete_propias(result_rules)
         resultado = {'base': base, 'ibc': ibc, 'retiene': False, 'a_descontar': 0.0, 'exento': 0.0, 'exceso': 0.0}
         config = self._ne_retefuente_config()
         mensual = self._ne_rete_es_procedimiento_1()
-        salud, pension = (-sum(result_rules[codigo]['total'] for codigo in codigos) for codigos in self._ne_rete_codigos_aporte(reglas))
         previos = [0.0] * 6
         if mensual:
             if not self._ne_rete_retiene_mes():
@@ -251,11 +259,12 @@ class HrPayslipRetencion(models.Model):
 
     def _ne_rete_linea(self, result_rules, resultado):
         """Pesos (positivos) que descuenta este recibo: lo que toca, con tope en lo disponible = devengado del recibo menos los aportes obligatorios del trabajador (salud, pensión y fondo de
-        solidaridad), con las líneas redondeadas como en el neto. Anota las tres cifras para guardarlas cuando termine el cálculo."""
+        solidaridad) y las retenciones aparte (prima y retiro), con las líneas redondeadas como en el neto. Anota las tres cifras para guardarlas cuando termine el cálculo."""
         self.ensure_one()
         a_descontar = resultado['a_descontar']
+        aparte = sum(self._ne_redondear_moneda(self._ne_rete_total_de(result_rules, codigo)) for codigo in RETENCIONES_APARTE if codigo in self.struct_id.rule_ids.mapped('code'))
         disponible = self._ne_redondear_moneda(max(
-            self._ne_suma_lineas_redondeadas(result_rules, 'DEV') + self._ne_suma_lineas_redondeadas(result_rules, 'SS_EMP'), 0.0))
+            self._ne_suma_lineas_redondeadas(result_rules, 'DEV') + self._ne_suma_lineas_redondeadas(result_rules, 'SS_EMP') + aparte, 0.0))
         linea = min(a_descontar, disponible)
         cifras = self.env.context.get('ne_retencion')
         if cifras is not None:

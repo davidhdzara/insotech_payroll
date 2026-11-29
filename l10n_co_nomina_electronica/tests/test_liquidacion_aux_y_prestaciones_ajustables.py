@@ -143,13 +143,13 @@ class TestLiquidacionAuxYPrestacionesAjustables(TransactionCase):
             cuentas[codigo] = self.env['account.account'].create({
                 'code': '51059%s' % numero, 'name': 'Gasto %s' % codigo, 'account_type': 'expense', 'company_ids': [(6, 0, [self.company.id])]})
             self._regla(codigo).with_company(self.company).write({'account_debit': cuentas[codigo].id})
-        antes = {c: self._total(recibo, c) for c in ('CO_LIQ_PRIMA', 'CO_LIQ_VACACIONES', 'CO_LIQ_RETE', 'CO_LIQ_NETO')}
+        antes = {c: self._total(recibo, c) for c in ('CO_LIQ_PRIMA', 'CO_LIQ_VACACIONES', 'CO_LIQ_RETE', 'CO_PRIMA_RETE', 'CO_LIQ_NETO')}          # Q-127: la prima se retiene aparte
         self._ajustar(recibo, 'CO_LIQ_PRIMA', 10.0, 50000.0)
         self._ajustar(recibo, 'CO_LIQ_VACACIONES', 3.0, 100000.0)
         despues = {c: self._total(recibo, c) for c in antes}
         self.assertAlmostEqual(despues['CO_LIQ_PRIMA'], 500000.0, delta=0.01)
         self.assertAlmostEqual(despues['CO_LIQ_VACACIONES'], 300000.0, delta=0.01)
-        self.assertAlmostEqual(despues['CO_LIQ_NETO'] - antes['CO_LIQ_NETO'], sum(despues[c] - antes[c] for c in ('CO_LIQ_PRIMA', 'CO_LIQ_VACACIONES', 'CO_LIQ_RETE')), delta=0.02)
+        self.assertAlmostEqual(despues['CO_LIQ_NETO'] - antes['CO_LIQ_NETO'], sum(despues[c] - antes[c] for c in ('CO_LIQ_PRIMA', 'CO_LIQ_VACACIONES', 'CO_LIQ_RETE', 'CO_PRIMA_RETE')), delta=0.02)
         devengados, _deducciones = recibo._map_salary_rules_to_xml()
         self.assertEqual((devengados['Primas']['Cantidad'], devengados['Primas']['Pago']), ('10', '500000.00'))
         self.assertEqual(devengados['Vacaciones']['VacacionesCompensadas'], [{'Cantidad': '3', 'Pago': '300000.00'}])

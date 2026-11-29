@@ -18,10 +18,13 @@ NATIVO = 'odoo.addons.hr_payroll.models.hr_payslip.HrPayslip.action_payslip_done
 PARAMETRO = 'l10n_co_retefuente_base_mes'
 BASE_APROBADA = {
     'categorias': ['DEV_SAL', 'VAC', 'INC', 'DEV_NOSAL'],
-    'reglas_excluidas': ['CO_AUX_TRANS', 'CO_AUX_ALIM', 'CO_VIATICOS_NOSAL', 'CO_DOTACION', 'CO_TELETRABAJO', 'CO_BONIF_RET', 'CO_INDEMNIZ'],
-    'reglas_adicionales_liquidacion': ['CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES'],
+    # Q-125 y Q-127: el auxilio de alimentación entra (E.T. arts. 206 y 387-1), las cesantías no se retienen en la liquidación (DUR 1625 art. 1.2.4.1.11) y la indemnización se retiene aparte.
+    'reglas_excluidas': ['CO_AUX_TRANS', 'CO_VIATICOS_NOSAL', 'CO_DOTACION', 'CO_TELETRABAJO', 'CO_BONIF_RET', 'CO_INDEMNIZ', 'CO_LIQ_INDEMNIZACION'],
+    'reglas_adicionales_liquidacion': [],
 }
-RETENCION_12M = 642432.0
+RETENCION_12M = 642432.0          # el mes en dos quincenas de 6.000.000: cada una bajo 4 SMMLV, sin fondo de solidaridad
+# Q-125: un mensual de 12.000.000 paga fondo de solidaridad (1 % = 120.000) y se resta con la pensión: 8.190.000 = 156,3753 UVT; (156,3753 - 150) x 28 % + 10 = 11,7851 UVT x 52.374 = 617.232.
+RETENCION_12M_MENSUAL = 617232.0
 
 
 @tagged('post_install', '-at_install')
@@ -90,7 +93,8 @@ class TestRetefuenteMes(TransactionCase):
 
     def _aportes(self, *recibos):
         """Salud y pensión del trabajador efectivamente descontadas en ``recibos`` (códigos de la nómina, escritos a mano)."""
-        return {'aporte_salud': -sum(self._total(r, 'CO_SALUD_EMP') for r in recibos), 'aporte_pension': -sum(self._total(r, 'CO_PENSION_EMP') for r in recibos)}
+        # Q-125: el fondo de solidaridad pensional se resta junto con la pensión (E.T. art. 55).
+        return {'aporte_salud': -sum(self._total(r, 'CO_SALUD_EMP') for r in recibos), 'aporte_pension': -sum(self._total(r, 'CO_PENSION_EMP') + self._total(r, 'CO_FSP') for r in recibos)}
 
     def _ausencia(self, contrato, xmlid, desde, hasta):
         ausencia = self.env['hr.leave'].create({
@@ -155,7 +159,7 @@ class TestRetefuenteMes(TransactionCase):
     # ── el cálculo del mes ───────────────────────────────────────────
     def test_mensual_retiene_el_mes_completo(self):
         recibo = self._recibo(self._contrato(periodicidad='monthly'), date(2026, 9, 1), date(2026, 9, 30))
-        self.assertAlmostEqual(self._total(recibo, 'CO_RETEFUENTE'), -RETENCION_12M, delta=1.0)
+        self.assertAlmostEqual(self._total(recibo, 'CO_RETEFUENTE'), -RETENCION_12M_MENSUAL, delta=1.0)
         self.assertAlmostEqual(self._total(recibo, 'CO_RETEFUENTE_BASE_GROSS'), 12000000.0, delta=1.0)
         self.assertEqual(recibo.l10n_co_ne_rete_faltante, 0.0)
 
@@ -295,7 +299,7 @@ class TestRetefuenteMes(TransactionCase):
         original.refund_sheet()
         reembolso = self.env['hr.payslip'].search([('contract_id', '=', contrato.id), ('credit_note', '=', True)])
         self.assertEqual((len(reembolso), reembolso.state), (1, 'verify'))
-        self.assertAlmostEqual(self._total(reembolso, 'CO_RETEFUENTE'), RETENCION_12M, delta=1.0)
+        self.assertAlmostEqual(self._total(reembolso, 'CO_RETEFUENTE'), RETENCION_12M_MENSUAL, delta=1.0)
         nuevo = self._recibo(contrato, date(2026, 9, 1), date(2026, 9, 30), calculado=False)
         with self.assertRaisesRegex(UserError, re.escape(reembolso.number or reembolso.name)):
             nuevo.compute_sheet()
@@ -304,7 +308,7 @@ class TestRetefuenteMes(TransactionCase):
             with self.subTest(cifra=indice):
                 self.assertAlmostEqual(sum(cifras), 0.0, delta=0.01)
         nuevo.compute_sheet()
-        self.assertAlmostEqual(-self._total(nuevo, 'CO_RETEFUENTE'), RETENCION_12M, delta=1.0)
+        self.assertAlmostEqual(-self._total(nuevo, 'CO_RETEFUENTE'), RETENCION_12M_MENSUAL, delta=1.0)
 
     # ── un devengado calculado después de la retención ───────────────
     def test_un_concepto_calculado_despues_de_la_retencion_detiene_el_calculo(self):
@@ -607,9 +611,10 @@ class TestRetefuenteMes(TransactionCase):
 
     def test_regla_incluida_y_regla_excluida(self):
         recibo = self._recibo(self._contrato(periodicidad='monthly'), date(2026, 9, 1), date(2026, 9, 30),
-                              novedades=[('CO_BONIF_NOSAL', 1000000.0), ('CO_AUX_ALIM', 500000.0)])
-        self.assertAlmostEqual(self._total(recibo, 'CO_RETEFUENTE_BASE_GROSS'), 13000000.0, delta=1.0)
-        self.assertAlmostEqual(-self._total(recibo, 'CO_RETEFUENTE'), self._oraculo(recibo, 13000000.0, 12000000.0), delta=1.0)
+                              novedades=[('CO_BONIF_NOSAL', 1000000.0), ('CO_AUX_ALIM', 500000.0), ('CO_DOTACION', 200000.0)])
+        self.assertGreater(self._total(recibo, 'CO_DOTACION'), 0.0, 'Premisa: la regla excluida está en el recibo')
+        self.assertAlmostEqual(self._total(recibo, 'CO_RETEFUENTE_BASE_GROSS'), 13500000.0, delta=1.0)          # Q-125: el auxilio de alimentación entra; la dotación no
+        self.assertAlmostEqual(-self._total(recibo, 'CO_RETEFUENTE'), self._oraculo(recibo, 13500000.0, 12000000.0, **self._aportes(recibo)), delta=1.0)
 
     def test_un_concepto_no_salarial_de_la_empresa_entra_y_un_valor_nuevo_lo_excluye(self):
         self.env['hr.salary.rule'].create({
@@ -628,11 +633,11 @@ class TestRetefuenteMes(TransactionCase):
         recibo = self._recibo(contrato, date(2026, 9, 1), date(2026, 9, 30))
         self.assertAlmostEqual(self._total(recibo, 'CO_RETEFUENTE_BASE_GROSS'), 1750905.0, delta=1.0)
 
-    def test_en_la_liquidacion_salen_la_prima_y_se_mantienen_cesantias_intereses_apoyo_e_indemnizacion(self):
+    def test_en_la_liquidacion_la_base_del_mes_no_lleva_prima_cesantias_intereses_ni_indemnizacion(self):
         recibo = self._recibo(self._contrato(), date(2024, 1, 1), date(2026, 9, 15), estructura=self.liquidacion, calculado=False)
         codigos = recibo._ne_rete_codigos_base(self.liquidacion.rule_ids)
-        self.assertTrue({'CO_LIQ_SALARIOS', 'CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES', 'CO_APOYO_SOST', 'CO_LIQ_INDEMNIZACION', 'CO_LIQ_VACACIONES'} <= codigos)
-        self.assertNotIn('CO_LIQ_PRIMA', codigos)
+        self.assertTrue({'CO_LIQ_SALARIOS', 'CO_APOYO_SOST', 'CO_LIQ_VACACIONES'} <= codigos)
+        self.assertFalse({'CO_LIQ_PRIMA', 'CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES', 'CO_LIQ_INDEMNIZACION'} & codigos)
 
     def test_liquidacion_retiene_el_mes_con_los_recibos_anteriores_y_sin_la_prima(self):
         contrato = self._contrato(salario=20000000.0, date_end=date(2026, 9, 30))

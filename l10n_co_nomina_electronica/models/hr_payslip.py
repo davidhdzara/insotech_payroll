@@ -1178,7 +1178,7 @@ class HrPayslip(models.Model):
         related='struct_id.l10n_co_ne_conceptos_de_pago', string='La estructura usa «Conceptos de pago»', readonly=True)
     l10n_co_ne_oculta_pagina_novedades = fields.Boolean(compute='_compute_ne_oculta_pagina_novedades', string='Oculta la pestaña nativa de días y novedades')
 
-    @api.depends('struct_id', 'struct_id.l10n_co_ne_conceptos_de_pago')
+    @api.depends('struct_id', 'struct_id.l10n_co_ne_conceptos_de_pago', 'input_line_ids', 'input_line_ids.input_type_id')
     def _compute_ne_oculta_pagina_novedades(self):
         """«Conceptos de pago» reemplaza la pestaña nativa «Worked Days & Inputs», salvo en prima y liquidación: allí hay novedades cuyo código no es el de ninguna regla (CO_LIQ_INDEMNIZ,
         CO_VAC, CO_LIC_REM) y «Conceptos de pago» no las puede agregar."""
@@ -1186,7 +1186,9 @@ class HrPayslip(models.Model):
         for xmlid in ('hr_payroll_structure_co_prima', 'hr_payroll_structure_co_liquidacion'):
             conservan |= self.env.ref('l10n_co_nomina_electronica.%s' % xmlid, raise_if_not_found=False) or conservan
         for slip in self:
-            slip.l10n_co_ne_oculta_pagina_novedades = slip.l10n_co_ne_usa_conceptos and slip.struct_id not in conservan
+            # Q-127: con una bonificación por retiro, la pestaña nativa queda para digitar la novedad del promedio mensual (no es el código de ningún concepto).
+            slip.l10n_co_ne_oculta_pagina_novedades = (slip.l10n_co_ne_usa_conceptos and slip.struct_id not in conservan
+                                                       and not slip.input_line_ids.filtered(lambda i: i.code == 'CO_BONIF_RET'))
     # E11 pieza 4a (.294, doc 74 §3): «Cálculo del salario» por secciones, de SOLO LECTURA (soporte de auditoría); se regenera junto a los conceptos.
     l10n_co_calculo_ids = fields.One2many(
         'l10n.co.payslip.calculo', 'slip_id', string='Cálculo del salario', copy=False,
@@ -1908,6 +1910,7 @@ class HrPayslip(models.Model):
             ausencias=[(a.id, a.request_date_from, a.request_date_to, a.holiday_status_id.id) for a in ausencias],
             mes=recibo._ne_rete_huella(),
             promedio=recibo._ne_promedio_huella(),
+            aparte=recibo._ne_rete_aparte_huella(),
             riesgo=bool(recibo.contract_id) and recibo.contract_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
@@ -1953,6 +1956,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_hoja_al_dia()        # C-24: despues de las anteriores y antes de crear el asiento o cambiar el estado
         colombia._ne_validar_dias_de_prestaciones()        # Q-19: prima o vacaciones compensadas en pesos exigen sus dias
         colombia._ne_validar_retencion_conjunto()  # R-2: la retencion del mes no ve los recibos que se confirman a la vez
+        colombia._ne_validar_prima_a_la_vez()      # Q-127: la retencion de la prima suma la del semestre
         colombia._ne_validar_retencion_incompleta()
         colombia._ne_validar_neto_no_negativo()
         colombia._ne_validar_retencion_reembolso()
