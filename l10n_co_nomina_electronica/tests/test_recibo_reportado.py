@@ -64,6 +64,24 @@ class TestReciboReportado(test_pago_anulado_documento.TestPagoAnuladoDocumento):
             'company_id': doc.company_id.id, 'employee_id': doc.employee_id.id, 'period': doc.period, 'contract_id': doc.contract_id.id, 'is_adjustment': True, 'adjustment_type': '2',
             'parent_id': padre.id, 'adjustment_ref_cune': padre.cune, 'error_conocido_el': fields.Date.today()})
 
+    def _intercambio(self, doc, recibos):
+        return self.env['l10n.co.ne.exchange'].create_exchange(self.company, 'send_sync', 'https://dian.invalid', {}, recibos, documento=doc)
+
+    def _sin_registro(self, doc, recibos_enviados):
+        """Deja ``doc`` como uno enviado antes de .347: sin los recibos grabados y con el intercambio de envío."""
+        intercambio = self._intercambio(doc, recibos_enviados)
+        doc.sudo().write({'xml_recibo_ids': [(5, 0, 0)]})
+        doc.intento_ids.sudo().write({'recibo_ids': [(5, 0, 0)], 'exchange_id': intercambio.id})
+
+    def _movido_antes_de_la_version(self, doc, recibo):
+        """El recibo, ya con fecha de abril, quedó enlazado al documento de abril (como podía pasar antes de .347)."""
+        abril = self.Doc.create({'company_id': self.company.id, 'employee_id': doc.employee_id.id, 'contract_id': doc.contract_id.id, 'period': ABRIL})
+        self.env.flush_all()
+        recibo._write({'l10n_co_ne_documento_id': abril.id})          # por debajo de la guarda
+        self.env.invalidate_all()
+        recibo.modified(['l10n_co_ne_documento_id'])
+        return abril
+
     def _claves(self, doc):
         return [alerta['key'] for alerta in (doc.alertas or [])]
 
@@ -222,16 +240,23 @@ class TestReciboReportado(test_pago_anulado_documento.TestPagoAnuladoDocumento):
         self.Doc._ne_preparar(recibo)
         self.assertEqual(recibo.l10n_co_ne_documento_id.period, ABRIL)
 
+    def test_una_reemplazar_con_xml_que_se_queda_sin_recibos_no_manda_borrarla(self):
+        """H3: con XML o número no se puede borrar y, abierta, impide crear otra: se dice que hoy no hay salida."""
+        doc, recibo = self._aceptado(pagos=((31, 31),))
+        nota = doc.action_crear_ajuste('1')
+        nota._ne_validar()
+        nota.action_generar_xml()
+        self._a_abril(recibo)
+        self.assertTrue(nota.consecutive, 'Premisa')
+        nota._ne_validar()
+        self.assertIn('no hay una salida', self._alerta(nota, 'sin_recibos'))
+        self.assertNotIn('bórrela', self._alerta(nota, 'sin_recibos'))
+
     # ── casos ya dañados (el recibo se movió antes de .347) ──────────
     def _danado(self):
         doc, recibo = self._aceptado(pagos=((31, 31),))
         self._a_abril(recibo)
-        abril = self.Doc.create({'company_id': self.company.id, 'employee_id': doc.employee_id.id, 'contract_id': doc.contract_id.id, 'period': ABRIL})
-        self.env.flush_all()
-        recibo._write({'l10n_co_ne_documento_id': abril.id})          # por debajo de la guarda, como quedó antes de .347
-        self.env.invalidate_all()
-        recibo.modified(['l10n_co_ne_documento_id'])
-        return doc, recibo, abril
+        return doc, recibo, self._movido_antes_de_la_version(doc, recibo)
 
     def test_un_documento_nuevo_con_un_recibo_ya_reportado_no_sale_y_al_prepararlo_lo_suelta(self):
         doc, recibo, abril = self._danado()
@@ -245,9 +270,7 @@ class TestReciboReportado(test_pago_anulado_documento.TestPagoAnuladoDocumento):
 
     def test_sin_registro_los_recibos_salen_del_intercambio_de_envio_y_la_eliminar_toma_de_ahi_los_datos(self):
         doc, recibo, _abril = self._danado()
-        intercambio = self.env['l10n.co.ne.exchange'].create_exchange(self.company, 'send_sync', 'https://dian.invalid', {}, recibo, documento=doc)
-        doc.sudo().xml_recibo_ids = False
-        doc.intento_ids.sudo().write({'recibo_ids': [(5, 0, 0)], 'exchange_id': intercambio.id})
+        self._sin_registro(doc, recibo)
         self.assertFalse(doc.payslip_ids | doc.intento_ids.recibo_ids, 'Premisa: como un original anterior a .347 que perdió su recibo')
         self.assertEqual(recibo._ne_documentos_que_lo_retienen(), doc)
         self.Doc._ne_preparar(recibo)
@@ -258,19 +281,34 @@ class TestReciboReportado(test_pago_anulado_documento.TestPagoAnuladoDocumento):
         self.assertTrue(eliminar.xml_attachment_id)
         self.assertFalse(recibo.l10n_co_ne_documento_id, 'Solo lectura: no se vuelve a enlazar')
 
-    def test_un_fallido_con_un_recibo_de_otra_cadena_consulta_por_cune_y_no_reenvia(self):
-        for respuesta in ('no_conocido', 'aceptado'):
-            with self.subTest(respuesta):
+    def test_sin_registro_una_reemplazar_aceptada_retiene_lo_que_viajo_en_el_documento_de_arriba(self):
+        """H1: la nota deriva sus recibos del original; antes de .347 no quedaban en su intercambio, y uno ya movido tampoco está enlazado."""
+        doc, (primero, segundo) = self._aceptado()
+        nota = self._nota_aceptada(doc)
+        self._sin_registro(doc, primero | segundo)
+        self._sin_registro(nota, self.env['hr.payslip'])
+        self._a_abril(segundo)
+        abril = self._movido_antes_de_la_version(doc, segundo)
+        self.assertEqual(segundo._ne_documentos_que_lo_retienen(), nota)
+        with self.assertRaisesRegex(UserError, 'no se puede generar ni enviar. El recibo'):
+            abril.action_generar_xml()
+
+    def test_un_fallido_con_un_recibo_de_otra_cadena_consulta_por_cune_dice_la_salida_y_no_reenvia(self):
+        for caso, estado_del_otro, salida in (('lo retiene un aceptado', 'invoice_accepted', 'nota de ajuste «Reemplazar»'), ('lo retiene otro fallido', 'invoice_sending_failed', 'no hay una salida'),
+                                              ('la DIAN ya lo tenía', 'invoice_accepted', False)):
+            with self.subTest(caso):
                 doc, (primero, _segundo) = self._fallido_en_cola()
                 otro = self.Doc.create({'company_id': self.company.id, 'employee_id': doc.employee_id.id, 'contract_id': doc.contract_id.id, 'period': ABRIL})
-                otro.cune = ('d1' if respuesta == 'aceptado' else 'd2') * 48
-                self._envio(otro, 'invoice_accepted', recibo_ids=[(6, 0, primero.ids)])
-                if respuesta == 'aceptado':
+                otro.cune = '%096x' % otro.id
+                self._envio(otro, estado_del_otro, recibo_ids=[(6, 0, primero.ids)])
+                if not salida:
                     self.consulta.return_value = dict(ACEPTADA, XmlDocumentKey=doc.cune)
                 self._cron()
                 self.consulta.assert_called_once()
                 self.soap.assert_not_called()
-                self.assertEqual((doc.state, doc.is_being_sent), ('invoice_accepted' if respuesta == 'aceptado' else 'invoice_sending_failed', False))
+                self.assertEqual((doc.state, doc.is_being_sent), ('invoice_sending_failed' if salida else 'invoice_accepted', False))
+                if salida:
+                    self.assertTrue(self._nota_en_chatter(doc, salida))
 
     # ── guardas del recibo ───────────────────────────────────────────
     def test_el_enlace_de_un_recibo_reportado_no_se_cambia_y_el_de_uno_sin_enviar_si(self):
