@@ -820,7 +820,7 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
         aporte_sena_val = round(ibc_paraf * tarifa_sena)
         aporte_icbf_val = round(ibc_paraf * tarifa_icbf)
         avp_afiliado = get_line('CO_PENSION_VOL')
-        total_pension = cotizacion_pension + round(fsp) + avp_afiliado
+        total_pension = cotizacion_pension + avp_afiliado          # Q-113: campo 50 = 47 + 48 + 49 (este último, 0); el fondo de solidaridad va solo en los campos 51 y 52
 
         return {
             # Identificación
