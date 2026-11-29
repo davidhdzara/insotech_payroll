@@ -14,7 +14,7 @@ from odoo.tests.common import BaseCase, TransactionCase, tagged
 from odoo.addons.l10n_co_nomina_electronica.services import (
     dian_utils, documento_merge as dm, nomina_xml_builder, xml_signer)
 
-from .common_documento import DocumentoFixture
+from .common_documento import DocumentoFixture, numerar_como_produccion
 from .test_documento_merge import _recibo, PERIODO
 
 NS = 'dian:gov:co:facturaelectronica:NominaIndividual'
@@ -86,6 +86,7 @@ class TestDocumentoGenerar(DocumentoFixture, TransactionCase):
 
     def setUp(self):
         super().setUp()
+        numerar_como_produccion(self)          # Q-114
         def fabrica(slip):
             # la segunda quincena (fin de mes) lleva la prima
             datos = copy.deepcopy(_quincena_con_prima() if slip.date_to.day > 15 else _recibo())

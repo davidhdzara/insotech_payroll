@@ -2148,12 +2148,8 @@ class HrPayslip(models.Model):
         # NIE011) -- l10n_co_ne_consecutive ya viene con el prefijo
         # incluido (lo arma ir.sequence.next_by_id()), asi que hay que
         # separarlos aqui para los 2 atributos.
-        ne_prefix = (
-            company.l10n_co_ne_adjust_prefix
-            if self.l10n_co_ne_is_adjustment
-            else company.l10n_co_ne_payroll_prefix
-        ) or ''
         ne_numero = self.l10n_co_ne_consecutive or ''
+        ne_prefix = company._ne_prefijo_del_numero(ne_numero, self.l10n_co_ne_is_adjustment)      # Q-114: el de pruebas o el de producción, según el número
         ne_consecutivo = (
             ne_numero[len(ne_prefix):]
             if ne_prefix and ne_numero.startswith(ne_prefix)

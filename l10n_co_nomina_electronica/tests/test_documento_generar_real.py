@@ -23,6 +23,7 @@ from odoo.tests.common import TransactionCase, tagged
 
 from odoo.addons.l10n_co_nomina_electronica.services import xml_signer
 from .common_dane import ciudad_con_dane
+from .common_documento import numerar_como_produccion
 from .common_version import confirmar_a_mano, crear_contrato
 
 _logger = logging.getLogger(__name__)
@@ -82,6 +83,7 @@ class TestDocumentoGenerarReal(TransactionCase):
 
     def setUp(self):
         super().setUp()
+        numerar_como_produccion(self)          # Q-114
         for objetivo, atributo, valor in (
                 (type(self.company), '_get_ne_certificate', lambda s: SimpleNamespace(date_end=False)),
                 (xml_signer, 'load_from_certificate', lambda cert: (None, b'', b'', None, None)),

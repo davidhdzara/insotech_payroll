@@ -95,7 +95,10 @@
                                 </div>
                             </div>
                         </setting>
-                        <setting string="Consecutivos" help="Prefijos y secuencias usadas para los consecutivos de nómina y notas de ajuste.">
+                        <setting string="Consecutivos" help="Prefijos y secuencias de producción de los consecutivos de nómina y notas de ajuste. En habilitación se numera aparte, con las secuencias de pruebas (HNE y HNA).">
+                            <div class="alert alert-warning" role="alert" invisible="not l10n_co_ne_aviso_numeracion">
+                                <field name="l10n_co_ne_aviso_numeracion" nolabel="1" readonly="1"/>
+                            </div>
                             <field name="l10n_co_ne_payroll_prefix"/>
                             <field name="l10n_co_ne_adjust_prefix"/>
                             <!-- AUD-DIAN-34 (2026-10-04): incidente real en Guapante,
@@ -110,7 +113,7 @@
                                    string="Secuencia Temporal (PRE-NOM -- NO es la de Notas de Ajuste)"/>
                         </setting>
                         <!-- .304 (doc 77, E): control manual tras restaurar una copia de la base y contadores de los números usados (lista: Nómina > Consecutivos de nómina). -->
-                        <setting string="Último consecutivo que viajó" help="Control manual para proteger los consecutivos tras restaurar una copia de la base: anote el último número que ya viajó a la DIAN en el ambiente actual. 0 = sin control manual.">
+                        <setting string="Último consecutivo que viajó" help="Control manual para proteger los consecutivos tras restaurar una copia de la base: anote el último número que ya viajó a la DIAN en producción (en habilitación no se aplica). 0 = sin control manual.">
                             <field name="l10n_co_ne_ultimo_nomina"/>
                             <field name="l10n_co_ne_ultimo_ajuste"/>
                             <field name="l10n_co_ne_consecutivos_usados"/>

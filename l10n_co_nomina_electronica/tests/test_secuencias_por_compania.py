@@ -2,7 +2,7 @@
 """M1 (doc 51): cada compania colombiana lleva sus propias secuencias de nomina electronica
 (consecutivo NE, temporal PRE-NOM, ajuste NA); una compania de otro pais no recibe ninguna.
 La migracion conserva el siguiente numero (nunca reinicia ni salta).
-Valores a mano: prefijo NE y relleno de 10 digitos -> el primer numero es 'NE0000000001'."""
+Valores a mano: prefijo NE y sin ceros de relleno (Q-114) -> el primer numero es 'NE1'."""
 
 from datetime import date
 
@@ -57,11 +57,11 @@ class TestSecuenciasPorCompania(TransactionCase):
         for company in (self.a, self.b):
             self.assertEqual(company.l10n_co_ne_sequence_id.company_id, company)
             self.assertEqual(company.l10n_co_ne_pre_sequence_id.company_id, company)
-            self.assertEqual(company.l10n_co_ne_sequence_id.next_by_id(), 'NE0000000001')
+            self.assertEqual(company.l10n_co_ne_sequence_id.next_by_id(), 'NE1')
         self.assertNotEqual(self.a.l10n_co_ne_sequence_id, self.b.l10n_co_ne_sequence_id)
         # la de A ya gasto un numero y la de B sigue en 2 al pedir el siguiente de cada una
-        self.assertEqual(self.a.l10n_co_ne_sequence_id.next_by_id(), 'NE0000000002')
-        self.assertEqual(self.b.l10n_co_ne_sequence_id.next_by_id(), 'NE0000000002')
+        self.assertEqual(self.a.l10n_co_ne_sequence_id.next_by_id(), 'NE2')
+        self.assertEqual(self.b.l10n_co_ne_sequence_id.next_by_id(), 'NE2')
 
     def test_la_compania_mexicana_no_recibe_secuencias(self):
         self.assertFalse(self.m.l10n_co_ne_sequence_id)
@@ -74,7 +74,7 @@ class TestSecuenciasPorCompania(TransactionCase):
             ('company_id', '=', self.a.id), ('code', '=', 'l10n_co_nomina.ajuste')])
         self.assertEqual(len(propia), 1)
         self.assertEqual(propia.prefix, 'NA')
-        self.assertEqual(propia.next_by_id(), 'NA0000000001')
+        self.assertEqual(propia.next_by_id(), 'NA1')
 
     def _con_envio(self, slip, operacion):
         self.env['l10n.co.ne.exchange'].create_exchange(

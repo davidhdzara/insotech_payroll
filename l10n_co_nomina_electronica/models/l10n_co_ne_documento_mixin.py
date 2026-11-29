@@ -1220,7 +1220,7 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
 
         try:
             with self.env.cr.savepoint():
-                self.l10n_co_ne_consecutive = '%s1' % self._ne_expected_prefix()
+                self.l10n_co_ne_consecutive = '%s0' % self._ne_expected_prefix()      # Q-114: sin relleno, «…1» ya puede ser de otro recibo; las secuencias nunca dan 0
                 payslip_data = self._collect_payslip_data()
                 self._ne_completar_basico(payslip_data)
                 if self.l10n_co_ne_is_adjustment:
