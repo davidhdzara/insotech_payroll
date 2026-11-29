@@ -365,7 +365,7 @@ class L10nCoNeDocumento(models.Model):
 
     def _ne_recibos_del_intento(self, intento, para_retener=False):
         """Lo que llevó el XML de ``intento``. Sin registro (envíos anteriores a .347) se toma de más: los recibos del intercambio de ENVÍO (los de una consulta son los enlazados ese día) y los enlazados a este documento
-        y, en una nota, a los de arriba. ``para_retener``: en una nota sin registro, además los que viajaron en los envíos de los documentos de arriba (``_ne_enviados_arriba``)."""
+        y, en una nota, a los de arriba. ``para_retener``: en una nota sin registro, además los que viajaron arriba (``_ne_enviados_arriba``)."""
         self.ensure_one()
         if intento.recibo_ids:
             return intento.recibo_ids
@@ -375,10 +375,15 @@ class L10nCoNeDocumento(models.Model):
         return recibos | self._ne_enviados_arriba() if para_retener else recibos
 
     def _ne_enviados_arriba(self):
-        """Los recibos de los intercambios de envío de los documentos de arriba de una nota (vacío en un original). Una nota deriva sus recibos de ellos: no están en su propio intercambio y, sin registro, pueden haber dejado
-        de estar enlazados (un caso movido antes de .347)."""
+        """Los recibos de los intercambios de envío de los documentos de arriba de una nota, solo de un CUNE aceptado o sin veredicto: lo que viajó en un envío rechazado no se reportó. Vacío en un original. Una nota deriva sus
+        recibos de ellos: no están en su propio intercambio y, sin registro, pueden haber dejado de estar enlazados (un caso movido antes de .347)."""
         self.ensure_one()
-        return (self._ne_con_sus_padres() - self).exchange_ids.filtered(lambda e: e.operation in _OPERACIONES_ENVIO).payslip_ids
+        recibos = self.env['hr.payslip']
+        for doc in self._ne_con_sus_padres() - self:
+            vivos = {intento.identifier for intento in doc._ne_envios_sin_rechazo()} | {intento.identifier for intento in doc.intento_ids if intento.state == 'invoice_accepted'}
+            envios = doc.intento_ids.filtered(lambda i: i.identifier in vivos).exchange_id.filtered(lambda e: e.operation in _OPERACIONES_ENVIO)
+            recibos |= envios.payslip_ids
+        return recibos
 
     def _ne_recibos_aceptados(self, para_retener=False):
         """Lo que llevó el XML que la DIAN aceptó de este documento."""
@@ -499,6 +504,24 @@ class L10nCoNeDocumento(models.Model):
         return _('El documento "%(doc)s" no admite una nota «Eliminar»: una nota ya aceptada dejó fuera %(recibos)s, que pudo pasar a otro documento, y «Eliminar» volvería a dejar vigente un documento que lo reporta. '
                  'Corríjalo con una nota «Reemplazar».', doc=self.display_name, recibos=', '.join(liberados.mapped('display_name')))
 
+    def _ne_texto_salida_con_aceptado(self):
+        """Cómo sacar un recibo de este documento aceptado que lo retiene (Q-111): la nota se crea desde el original, solo puede haber una abierta y, con un recibo ya liberado, la cadena no admite «Eliminar»."""
+        self.ensure_one()
+        doc = self.sudo()
+        original = doc._ne_con_sus_padres().filtered(lambda d: not d.is_adjustment)[:1] or doc
+        textos = []
+        abierta = doc._ne_nota_en_curso()[:1]
+        if abierta and abierta._ne_tiene_historia():
+            textos.append(_('La cadena tiene abierta la nota "%s", que ya tiene XML, número o envíos y no se puede borrar: termínela primero; si no se puede generar ni enviar, hoy no hay una salida para este caso.', abierta.display_name))
+        elif abierta:
+            textos.append(_('Primero termine o borre la nota abierta "%s": solo puede haber una.', abierta.display_name))
+        textos.append(_('Desde el documento original "%s" cree una nota de ajuste «Reemplazar», que sale sin el recibo, y cuando la DIAN la acepte reintente este envío.', original.display_name))
+        if doc._ne_recibos_liberados():
+            textos.append(_('Si el recibo es el único del documento, hoy no hay una salida para este caso: una nota ya aceptada dejó fuera un recibo de la cadena, que por eso no admite «Eliminar».'))
+        else:
+            textos.append(_('Si el recibo es el único del documento, la nota es «Eliminar».'))
+        return ' '.join(textos)
+
     def _ne_exigir_recibos_libres(self):
         """Ningún XML se genera ni sale con un recibo que retiene otra cadena (un caso ya dañado), ni una «Eliminar» en una cadena con un recibo liberado."""
         self.ensure_one()
@@ -510,7 +533,11 @@ class L10nCoNeDocumento(models.Model):
                 raise UserError(_(
                     'La nota «Eliminar» "%(doc)s" no se puede generar ni enviar: una nota ya aceptada dejó fuera %(recibos)s, que pudo pasar a otro documento. Como esta nota ya tiene XML, número o envíos, no se puede '
                     'borrar e impide crear otra: hoy no hay una salida para este caso.', doc=self.display_name, recibos=', '.join(liberados.mapped('display_name'))))
-            raise UserError(self._ne_texto_solo_reemplazar(liberados))
+            original = self._ne_con_sus_padres().filtered(lambda d: not d.is_adjustment)[:1] or self
+            raise UserError(_(
+                'El documento "%(original)s" no admite una nota «Eliminar»: una nota ya aceptada dejó fuera %(recibos)s, que pudo pasar a otro documento, y «Eliminar» volvería a dejar vigente un documento que lo reporta. '
+                'Primero borre la nota «Eliminar» "%(doc)s" y después, desde ese documento original, corríjalo con una nota «Reemplazar».',
+                original=original.display_name, recibos=', '.join(liberados.mapped('display_name')), doc=self.display_name))
         retenidos = self._ne_retenidos_por_otra_cadena(self._ne_recibos_para_xml())
         if not retenidos:
             return
@@ -527,7 +554,7 @@ class L10nCoNeDocumento(models.Model):
         elif retienen.filtered(lambda d: d.state != 'invoice_accepted'):
             salida = _('Consulte el estado del documento que lo retiene o espere el veredicto de la DIAN.')
         else:
-            salida = _('Corrija ese documento con una nota de ajuste «Reemplazar», que sale sin el recibo (si es su único recibo, «Eliminar»), y cuando la DIAN la acepte reintente este envío.')
+            salida = ' '.join(dict.fromkeys(documento._ne_texto_salida_con_aceptado() for documento in retienen))          # dos documentos de una cadena dan el mismo texto
         raise UserError(_('El documento "%(doc)s" no se puede generar ni enviar. %(detalle)s %(salida)s', doc=self.display_name, detalle=' '.join(detalle), salida=salida))
 
     @api.model

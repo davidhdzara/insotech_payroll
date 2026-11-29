@@ -216,8 +216,10 @@ class TestReciboReportado(test_pago_anulado_documento.TestPagoAnuladoDocumento):
         self.assertEqual(segundo._ne_documentos_que_lo_retienen(), doc, 'Si la «Eliminar» se aceptara, volvería a regir el original, que lo lleva')
         self.Doc._ne_preparar(segundo)
         self.assertFalse(self._del_mes(doc, ABRIL))
-        with self.assertRaisesRegex(UserError, 'no admite una nota «Eliminar»'):
+        with self.assertRaises(UserError) as negada:
             eliminar.action_generar_xml()
+        self.assertIn('no admite una nota «Eliminar»', str(negada.exception))
+        self.assertIn('Primero borre la nota «Eliminar»', str(negada.exception))
         self.assertFalse(eliminar.consecutive)
         eliminar.unlink()
         self.assertFalse(segundo._ne_documentos_que_lo_retienen())
@@ -293,8 +295,46 @@ class TestReciboReportado(test_pago_anulado_documento.TestPagoAnuladoDocumento):
         with self.assertRaisesRegex(UserError, 'no se puede generar ni enviar. El recibo'):
             abril.action_generar_xml()
 
+    def test_sin_registro_lo_que_solo_viajo_en_un_envio_rechazado_de_arriba_queda_libre(self):
+        """D1: del documento de arriba cuentan los envíos aceptados o sin veredicto; lo que solo viajó en uno rechazado no se reportó."""
+        doc, (primero, segundo) = self._aceptado()
+        nota = self._nota_aceptada(doc)
+        self._sin_registro(doc, primero)
+        rechazado = self._envio(doc, 'invoice_rejected', identifier='%096x' % doc.id, datetime=datetime(2026, 4, 1))
+        rechazado.sudo().write({'recibo_ids': [(5, 0, 0)], 'exchange_id': self._intercambio(doc, segundo).id})
+        self._sin_registro(nota, self.env['hr.payslip'])
+        self.assertEqual(doc.state, 'invoice_accepted', 'Premisa: el rechazo es anterior al envío aceptado')
+        self._a_abril(segundo)
+        abril = self._movido_antes_de_la_version(doc, segundo)
+        self.assertFalse(segundo._ne_documentos_que_lo_retienen())
+        abril._ne_validar()
+        abril.action_generar_xml()
+        self.assertTrue(abril.consecutive)
+
+    def test_la_salida_con_un_aceptado_parte_del_original_y_no_ofrece_lo_que_se_niega(self):
+        """D2: la nota se crea desde el original, solo hay una abierta y con un recibo liberado la cadena no admite «Eliminar»."""
+        doc, (_primero, segundo) = self._aceptado()
+        salida = doc._ne_texto_salida_con_aceptado()
+        self.assertIn('Desde el documento original "%s"' % doc.display_name, salida)
+        self.assertIn('la nota es «Eliminar»', salida)
+        self.assertNotIn('nota abierta', salida)
+        self._a_abril(segundo)
+        borrador = doc.action_crear_ajuste('1')
+        salida = doc._ne_texto_salida_con_aceptado()
+        self.assertIn('Primero termine o borre la nota abierta "%s"' % borrador.display_name, salida)
+        borrador._ne_validar()
+        borrador.action_generar_xml()
+        salida = doc._ne_texto_salida_con_aceptado()
+        self.assertIn('no se puede borrar', salida)
+        self.assertNotIn('termine o borre', salida)
+        self._aceptar(borrador)
+        salida = borrador._ne_texto_salida_con_aceptado()
+        self.assertIn('Desde el documento original "%s"' % doc.display_name, salida)
+        self.assertIn('hoy no hay una salida', salida)
+        self.assertNotIn('la nota es «Eliminar»', salida)
+
     def test_un_fallido_con_un_recibo_de_otra_cadena_consulta_por_cune_dice_la_salida_y_no_reenvia(self):
-        for caso, estado_del_otro, salida in (('lo retiene un aceptado', 'invoice_accepted', 'nota de ajuste «Reemplazar»'), ('lo retiene otro fallido', 'invoice_sending_failed', 'no hay una salida'),
+        for caso, estado_del_otro, salida in (('lo retiene un aceptado', 'invoice_accepted', 'Desde el documento original'), ('lo retiene otro fallido', 'invoice_sending_failed', 'no hay una salida'),
                                               ('la DIAN ya lo tenía', 'invoice_accepted', False)):
             with self.subTest(caso):
                 doc, (primero, _segundo) = self._fallido_en_cola()
