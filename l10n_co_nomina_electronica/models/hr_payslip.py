@@ -1374,6 +1374,8 @@ class HrPayslip(models.Model):
         C-24: la huella del cálculo la escribe solo el cálculo (``_ne_guardar_huella``, que pasa por debajo de este método): cualquier otro ``write`` que la traiga se rechaza."""
         if 'l10n_co_ne_huella_calculo' in vals:
             self._ne_rechazar_huella_externa()
+        if 'l10n_co_ne_documento_id' in vals:          # Q-111
+            self._ne_exigir_enlace_libre(vals['l10n_co_ne_documento_id'])
         if vals.get('state') in ('draft', 'verify'):          # .341: aquí pasan el botón, el lote, el asistente y cualquier escritura que vuelva editable un recibo
             if self.env.context.get('ne_lote_conserva_reembolsados') and vals == {'state': 'verify'}:          # generar o confirmar el lote sigue con los demás; esta marca solo sirve para NO cambiar
                 siguen = self._ne_dejar_como_estan_los_reembolsados()
@@ -1617,6 +1619,39 @@ class HrPayslip(models.Model):
     @api.ondelete(at_uninstall=False)
     def _ne_no_eliminar_lo_reembolsado(self):
         self._ne_exigir_que_ningun_reembolso_lo_anule(van_juntos=self)
+
+    # ── Q-111: un recibo reportado no cambia de documento ni se borra ──
+    def _ne_documentos_que_lo_retienen(self):
+        """Los documentos mensuales que hoy retienen este recibo (ya viajó, o puede estar viajando, a la DIAN en ellos). Solo lectura."""
+        self.ensure_one()
+        return self.env['l10n.co.ne.documento']._ne_documentos_que_retienen(self)
+
+    def _ne_texto_documentos(self, documentos):
+        return ', '.join('«%s»' % nombre for nombre in documentos.sudo().mapped('display_name'))
+
+    def _ne_exigir_enlace_libre(self, nuevo):
+        """El enlace de un recibo que retiene la cadena de SU documento no se cambia ni se quita. Uno retenido por otra cadena (un caso ya dañado) sí puede soltarse del documento nuevo."""
+        for recibo in self.filtered(lambda r: r.l10n_co_ne_documento_id and r.l10n_co_ne_documento_id.id != nuevo):
+            retienen = recibo._ne_documentos_que_lo_retienen() & recibo.sudo().l10n_co_ne_documento_id._ne_cadena()
+            if retienen:
+                raise UserError(_(
+                    'El recibo «%(recibo)s» de %(empleado)s no puede cambiar de documento: está en %(documentos)s. Corríjalo con una nota de ajuste «Reemplazar» (sale sin él; si es su único recibo, «Eliminar»): queda libre '
+                    'cuando la DIAN la acepte.', recibo=recibo.display_name, empleado=recibo.employee_id.name, documentos=recibo._ne_texto_documentos(retienen)))
+
+    def _ne_exigir_que_ningun_documento_lo_retenga(self, que):
+        detalle = []
+        for recibo in self._ne_solo_colombia():
+            documentos = recibo._ne_documentos_que_lo_retienen()
+            if documentos:
+                detalle.append(_('«%(recibo)s» de %(empleado)s está en %(documentos)s', recibo=recibo.display_name, empleado=recibo.employee_id.name, documentos=recibo._ne_texto_documentos(documentos)))
+        if detalle:
+            raise UserError(_(
+                '%(que)s: %(detalle)s. Un recibo que ya viajó o puede estar viajando a la DIAN se conserva; queda libre cuando la DIAN acepte una nota de ajuste que ya no lo lleve, o rechace el envío.',
+                que=que, detalle='; '.join(detalle)))
+
+    @api.ondelete(at_uninstall=False)
+    def _ne_no_eliminar_lo_reportado(self):
+        self._ne_exigir_que_ningun_documento_lo_retenga(_('No se puede eliminar'))
 
     def _ne_exigir_no_reembolsado(self):
         """Lo anulado por un reembolso confirmado tampoco viaja por el ciclo por recibo (ni el propio reembolso)."""

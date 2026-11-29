@@ -13,7 +13,9 @@ sigue ligado al recibo (al confirmar de nuevo no se crea otro) y la cuota de lib
 cancelar recibo por recibo, que si reversa las dos cosas.
 
 Recibos reembolsados (.341): «Confirmar» y el asistente de generar escriben «en espera» en TODOS los recibos del lote; los que un reembolso protege se quedan como están y los demás siguen igual. «A borrador» y el borrado del
-lote se detienen nombrándolos. El borrado del lote borra sus recibos por cascada en la base, sin pasar por el borrado del recibo: por eso la protección se repite aquí."""
+lote se detienen nombrándolos. El borrado del lote borra sus recibos por cascada en la base, sin pasar por el borrado del recibo: por eso la protección se repite aquí.
+
+Q-111 (.347): por lo mismo, tampoco se borra un lote con un recibo que retiene un documento mensual."""
 
 from odoo import _, api, models
 from odoo.exceptions import UserError
@@ -36,6 +38,7 @@ class HrPayslipRun(models.Model):
     @api.ondelete(at_uninstall=False)
     def _ne_no_eliminar_con_recibos_reembolsados(self):
         self._ne_exigir_lote_sin_reembolsados(_('No se puede eliminar el lote'), self.slip_ids, van_juntos=self.slip_ids)
+        self.slip_ids._ne_exigir_que_ningun_documento_lo_retenga(_('No se puede eliminar el lote'))          # Q-111: la cascada no pasa por el borrado del recibo
 
     def _ne_exigir_lote_sin_reembolsados(self, que, recibos, van_juntos=None):
         detalle, estorban = [], self.env['hr.payslip']
