@@ -97,3 +97,21 @@ class TestCorreoColilla(TestRetefuenteMes):
         asistente = self.env['hr.payslip.send'].create({'payslip_ids': [(6, 0, recibo.ids)], 'checkbox_send_dian': False, 'checkbox_send_mail': True})
         resultado = asistente.action_send_and_print()
         self.assertIn('1 recibo(s) de este envío son de periodos anteriores', resultado['params']['message'])
+
+    def test_el_asistente_propone_la_plantilla_en_espanol_y_el_comprobante_va_una_sola_vez(self):
+        self.company.l10n_co_ne_fuente_fecha_pago = 'recibo'
+        recibo = self._confirmado()
+        recibo.employee_id.work_contact_id.email = 'persona@ejemplo.co'
+        recibo.paid_date = date(2026, 9, 30)
+        plantilla = self.env.ref('l10n_co_nomina_electronica.mail_template_comprobante_co')
+        valores = self.env['hr.payslip.send'].with_context(active_model='hr.payslip', active_ids=recibo.ids).default_get(['mail_template_id'])
+        self.assertEqual(valores['mail_template_id'], plantilla.id)
+        self.env['hr.payslip.send'].create({'payslip_ids': [(6, 0, recibo.ids)], 'checkbox_send_dian': False, 'checkbox_send_mail': True, 'mail_template_id': plantilla.id}).action_send_and_print()
+        correo = self._correos(recibo)
+        self.assertEqual(len(correo), 1)
+        self.assertEqual(len(correo.attachment_ids), 1, 'El comprobante no va dos veces')
+        self.assertTrue(correo.attachment_ids.name.startswith('Comprobante_de_pago_'))
+        self.assertIn('persona@ejemplo.co', correo.email_to)
+        self.assertFalse(correo.recipient_ids, 'La misma persona no recibe el correo dos veces')
+        self.assertIn(_ADJUNTO, str(correo.body_html))
+

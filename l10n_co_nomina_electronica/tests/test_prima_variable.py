@@ -125,7 +125,7 @@ class TestPrimaVariable(TestRetefuenteMes):
         prima = self._de_prima(contrato)
         self._comprobar(prima, 6600000.0 / 165 * 30)
         dias = self._filas(prima, 'Días promediados')
-        self.assertAlmostEqual(dias.total, 165.0)
+        self.assertEqual((dias.quantity, dias.unidad, dias.total), (165.0, 'dias', 0.0), 'Los días van en la cantidad, no en la columna de valor')
         self.assertTrue(prima.l10n_co_calculo_ids.filtered(lambda f: f.display_type == 'line_note' and f.name.startswith('No se cuentan')))
 
     def test_los_dias_de_una_novedad_manual_de_un_recibo_anterior_tambien_salen_del_divisor(self):
@@ -176,7 +176,7 @@ class TestPrimaVariable(TestRetefuenteMes):
         self.assertIn(self._mes_y_anio(7), aviso)
         self.assertIn(self._mes_y_anio(8), aviso)
         self.assertNotIn(self._mes_y_anio(12), aviso, 'El mes del propio recibo no cuenta')
-        self.assertAlmostEqual(self._filas(prima, 'Días promediados').total, 90.0)
+        self.assertAlmostEqual(self._filas(prima, 'Días promediados').quantity, 90.0)
         self.assertAlmostEqual(self._filas(prima, 'Total variable promediado').total, 2700000.0)
         self.assertAlmostEqual(self._filas(prima, 'Promedio mensual').total, 900000.0)
         self.assertEqual(len(self._filas(prima, 'Variable de ')), 3)
@@ -221,6 +221,18 @@ class TestPrimaVariable(TestRetefuenteMes):
         prima = self._de_prima(contrato, novedades=[(_NOVEDAD, 1800000.0)])
         self._comprobar(prima, 4500000.0 / 150 * 30)
         self.assertAlmostEqual(self._filas(prima, 'Variables no registradas').total, 1800000.0)
+
+    def test_una_bonificacion_de_un_mes_sin_nomina_solo_cuenta_con_la_novedad(self):
+        contrato = self._contrato_mensual()
+        self._hecho(self._recibo(contrato, date(2026, 8, 1), date(2026, 8, 31), estructura=self.bonificacion, novedades=[('CO_BON_VALOR', 1000000.0)]))
+        for mes in (9, 10, 11):
+            self._mes(contrato, mes, comision=900000.0)
+        prima = self._de_prima(contrato)
+        self._comprobar(prima, 900000.0)
+        self.assertEqual(len(self._filas(prima, 'Variable de ')), 3, 'Agosto no está cargado: su bonificación inflaría los tres meses que sí')
+        prima.write({'input_line_ids': [(0, 0, {'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_var_prima_ces').id, 'amount': 0.0})]})
+        prima.compute_sheet()
+        self._comprobar(prima, 3700000.0 / 150 * 30)
 
     def test_la_novedad_sin_ningun_recibo_usa_los_meses_anteriores_al_del_recibo(self):
         prima = self._de_prima(self._contrato_mensual(), novedades=[(_NOVEDAD, 1500000.0)])

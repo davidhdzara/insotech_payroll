@@ -2127,9 +2127,9 @@ class HrPayslip(models.Model):
                     o_hasta=otro.date_to, employee=slip.employee_id.name))
 
 
-    # Plantilla nativa de la colilla (hr_payroll): se resuelve SIEMPRE por xmlid, nunca "la primera" que devuelva la
+    # Plantilla de la colilla que propone «Enviar y Procesar» (Q-72: la del módulo, en español): se resuelve SIEMPRE por xmlid, nunca "la primera" que devuelva la
     # base (doc 53 §23.17, 8b / D-G).
-    NE_MAIL_TEMPLATE_XMLID = 'hr_payroll.mail_template_new_payslip'
+    NE_MAIL_TEMPLATE_XMLID = 'l10n_co_nomina_electronica.mail_template_comprobante_co'
     NE_REPORT_COMPROBANTE_XMLID = 'l10n_co_nomina_electronica.action_report_comprobante_pago'
     NE_MARCA_CORREO_COMPROBANTE = 'Comprobante de pago enviado por correo'
 
@@ -2190,6 +2190,7 @@ class HrPayslip(models.Model):
         if not correo_en_cola:
             raise UserError(_('La plantilla "%(plantilla)s" no generó el correo del comprobante de pago de "%(recibo)s".',
                               plantilla=template.display_name, recibo=referencia.display_name))
+        correo_en_cola._ne_un_solo_comprobante(template, adjunto, empleado.work_contact_id)
         for recibo in self:
             recibo.message_post(
                 body=_('%(marca)s a %(correo)s con la plantilla "%(plantilla)s".', marca=self.NE_MARCA_CORREO_COMPROBANTE,

@@ -91,7 +91,8 @@ class HrPayslipPromedio(models.Model):
     def _ne_promedio_variable(self, inicio, fin, marca_base, codigo_novedad):
         """Promedio mensual de lo variable del contrato entre ``inicio`` y ``fin``.
 
-        Recibos: de nómina y de bonificación del contrato y la compañía, confirmados o pagados, sin reembolsos ni reembolsados, con «Hasta» en la ventana; de una bonificación solo si es salarial. Suman las líneas de las
+        Recibos: de nómina y de bonificación del contrato y la compañía, confirmados o pagados, sin reembolsos ni reembolsados, con «Hasta» en la ventana; una bonificación, solo si es salarial y su mes («Hasta») tiene
+        días cubiertos por la nómina o el recibo trae la novedad (sin eso inflaría el promedio de los meses cargados). Suman las líneas de las
         reglas marcadas «Se promedia en prestaciones» que además tienen ``marca_base``. Resultado: suma ÷ días servidos × días del mes comercial. Con meses sin recibo de nómina (el mes de ``fin`` no cuenta) el
         promedio es el de los días cubiertos; con la novedad ``codigo_novedad`` (basta que la línea exista) suma su valor y cuenta todos los días servidos de la ventana."""
         self.ensure_one()
@@ -100,15 +101,19 @@ class HrPayslipPromedio(models.Model):
         candidatos = self.sudo().search([
             ('contract_id', '=', self.contract_id.id), ('company_id', '=', self.company_id.id), ('struct_id', 'in', (nomina | bonificacion).ids), ('state', 'in', _CONFIRMADOS),
             ('credit_note', '=', False), ('l10n_co_ne_is_adjustment', '=', False), ('date_to', '>=', inicio), ('date_to', '<=', fin), ('id', 'not in', self.ids)], order='date_from, date_to, id')
-        recibos, de_nomina, cubiertos = [], [], set()
+        candidatos = candidatos.filtered(lambda r: not r._ne_rete_reembolsado(self.browse()) and (r.struct_id == nomina or r.l10n_co_ne_is_salarial))
+        de_nomina, cubiertos = candidatos.filtered(lambda r: r.struct_id == nomina), set()
+        for recibo in de_nomina:
+            cubiertos |= self._ne_dias_comerciales_del_tramo(max(recibo.date_from, inicio), min(recibo.date_to, fin))
+        entradas = self.input_line_ids.filtered(lambda i: i.code == codigo_novedad)
+        novedad = sum(entradas.mapped('amount')) if entradas else None
+        meses_cubiertos = {(anio, mes) for anio, mes, _dia in cubiertos}
+        recibos = []
         for recibo in candidatos:
-            if recibo._ne_rete_reembolsado(self.browse()) or (recibo.struct_id == bonificacion and not recibo.l10n_co_ne_is_salarial):
+            if recibo.struct_id == bonificacion and novedad is None and (recibo.date_to.year, recibo.date_to.month) not in meses_cubiertos:
                 continue
             lineas = recibo.line_ids.filtered(lambda l: l.salary_rule_id.l10n_co_ne_promedia_variable and l.salary_rule_id[marca_base])
             recibos.append((recibo, sum(lineas.mapped('total'))))
-            if recibo.struct_id == nomina:
-                de_nomina.append(recibo)
-                cubiertos |= self._ne_dias_comerciales_del_tramo(max(recibo.date_from, inicio), min(recibo.date_to, fin))
 
         vigente_hasta = self.contract_id.date_end
         mes_del_recibo = fin.replace(day=1)
@@ -119,9 +124,7 @@ class HrPayslipPromedio(models.Model):
                 faltan.append(mes)
             mes = ultimo + timedelta(days=1)
 
-        entradas = self.input_line_ids.filtered(lambda i: i.code == codigo_novedad)
-        novedad = sum(entradas.mapped('amount')) if entradas else None
-        corte = max((recibo.date_to for recibo in de_nomina), default=False)
+        corte = max(de_nomina.mapped('date_to'), default=False)
         contados = cubiertos
         if novedad is not None:
             anterior = mes_del_recibo - timedelta(days=1)

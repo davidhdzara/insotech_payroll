@@ -167,7 +167,7 @@ class L10nCoPayslipCalculo(models.Model):
             valores.append(fila(_('Variables no registradas en el sistema'), detalle['novedad']))
         valores.append(fila(_('Total variable promediado'), detalle['total']))
         if detalle['corte']:
-            valores.append(fila(_('Días promediados del %(desde)s al %(hasta)s (días comerciales)', desde=fecha(detalle['inicio']), hasta=fecha(detalle['corte'])), detalle['dias']))
+            valores.append(dict(fila(_('Días promediados del %(desde)s al %(hasta)s (días comerciales)', desde=fecha(detalle['inicio']), hasta=fecha(detalle['corte'])), 0.0), quantity=detalle['dias'], unidad='dias'))
         valores.append(fila(_('Promedio mensual de lo variable que suma a la base (total ÷ días × mes comercial)'), detalle['promedio']))
         if detalle['dias_excluidos']:
             valores.append(nota(_('No se cuentan %s días de suspensión, licencia no remunerada, incapacidad, maternidad o paternidad.', formatLang(self.env, detalle['dias_excluidos'], digits=2))))
