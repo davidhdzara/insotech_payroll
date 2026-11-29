@@ -165,6 +165,22 @@ class HrPayslipReembolso(models.Model):
                 'No se puede confirmar el reembolso %(reembolso)s de %(empleado)s (%(desde)s a %(hasta)s): %(motivo)s. Cancele este reembolso, o confirme primero el recibo que devuelve.',
                 reembolso=reembolso._ne_recibos_con_id(), empleado=reembolso.employee_id.name, desde=reembolso.date_from, hasta=reembolso.date_to, motivo=motivo))
 
+    # ── «Reintegro»: sin cuenta no se contabiliza a medias ───────────
+    def _ne_validar_cuentas_reintegro(self):
+        """Si la estructura contabiliza, cada línea de «Reintegro» necesita su cuenta en «Cuenta de débito» y la de crédito vacía (así el asiento cuadra con el devengado y con el descuento); si no, el nativo cuadraría
+        en silencio contra la cuenta por defecto del diario."""
+        for recibo in self._ne_solo_colombia():
+            lineas = recibo.line_ids.filtered(
+                lambda l: l.salary_rule_id.l10n_co_ne_dian_concept in ('Reintegro', 'ReintegroDed') and not float_is_zero(l.total, precision_digits=2))
+            if not lineas or not recibo.struct_id.rule_ids.with_company(recibo.company_id).filtered(lambda r: r.account_debit or r.account_credit):
+                continue
+            malas = lineas.salary_rule_id.with_company(recibo.company_id).filtered(lambda r: not r.account_debit or r.account_credit)
+            if malas:
+                raise UserError(_(
+                    'No se puede contabilizar %(recibo)s de %(empleado)s: ponga la cuenta de %(reglas)s (estructura «%(estructura)s», compañía «%(compania)s») en «Cuenta de débito» y deje vacía la de crédito, en '
+                    'Nómina > Configuración > Nómina Colombia > Cuentas Contables. La cuenta depende de la causa del reintegro; en un descuento el asiento la acredita.', recibo=recibo._ne_recibos_con_id(),
+                    empleado=recibo.employee_id.name, estructura=recibo.struct_id.name, compania=recibo.company_id.name, reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in malas)))
+
     # ── los mensajes ─────────────────────────────────────────────────
     def _ne_recibos_con_id(self):
         return ', '.join('«%s» (id %s)' % (r._ne_referencia(), r.id) for r in self)

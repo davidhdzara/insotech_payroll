@@ -243,6 +243,23 @@ class TestDocumentoGenerarReal(TransactionCase):
                     'slip_id': recibo.id, 'salary_rule_id': regla.id, 'code': regla.code, 'name': regla.name, 'version_id': recibo.version_id.id,
                     'employee_id': recibo.employee_id.id, 'sequence': regla.sequence, 'quantity': 1.0, 'rate': 100.0, 'amount': valor, 'total': valor})
 
+    def test_el_reintegro_va_en_el_xml_valido_y_suma_en_los_totales(self):
+        recibo = self._recibos_de_un_empleado_nuevo(((1, 31),))
+        antes = recibo._collect_payslip_data()
+        recibo.write({'state': 'draft'})
+        recibo.input_line_ids = [Command.create({'input_type_id': self.env.ref('l10n_co_nomina_electronica.%s' % nombre).id, 'amount': valor})
+                                 for nombre, valor in (('input_co_reintegro_dev', 120000.0), ('input_co_reintegro_ded', 45000.0))]
+        recibo.compute_sheet()
+        confirmar_a_mano(recibo, 'paid', paid_date=date(2026, 3, 31))
+        despues = recibo._collect_payslip_data()
+        self.assertAlmostEqual(despues['devengados_total'] - antes['devengados_total'], 120000.0, delta=0.01)
+        self.assertAlmostEqual(despues['deducciones_total'] - antes['deducciones_total'], 45000.0, delta=0.01)
+        raiz = etree.fromstring(self._xml_valido(self._documento_de(recibo)))
+        self.assertEqual({etree.QName(nodo.getparent()).localname: nodo.text for nodo in raiz.iter('{*}Reintegro')}, {'Devengados': '120000.00', 'Deducciones': '45000.00'})
+        totales = [Decimal(next(raiz.iter('{*}%s' % nombre)).text) for nombre in ('DevengadosTotal', 'DeduccionesTotal', 'ComprobanteTotal')]
+        devengados, deducciones = (Decimal('%.2f' % despues[clave]) for clave in ('devengados_total', 'deducciones_total'))
+        self.assertEqual(totales, [devengados, deducciones, devengados - deducciones])
+
     def _con_ausencias(self, recibos):
         """Incapacidades, vacaciones y licencias salen de las Ausencias; aqui se agregan a los datos del recibo con la forma que arma el constructor (pago 0: no cambian los totales)."""
         original = type(recibos)._collect_payslip_data

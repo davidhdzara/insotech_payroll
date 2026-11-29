@@ -1596,6 +1596,7 @@ class HrPayslip(models.Model):
 
     def _prepare_slip_lines(self, date, line_ids):
         self._ne_validar_cuenta_neto()
+        self._ne_validar_cuentas_reintegro()
         new_lines = super()._prepare_slip_lines(date, line_ids)
         precision = self.company_id.currency_id.decimal_places
         procesadas = []
@@ -1746,6 +1747,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_sin_solape()
         colombia._ne_validar_tramos_cubiertos()   # H-F1-10: ningun recibo incluye un cambio de la ficha y ningun tramo del periodo queda sin recibo
         colombia._ne_validar_cuenta_neto()
+        colombia._ne_validar_cuentas_reintegro()
         colombia._ne_validar_pacto_no_salarial()
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
         por_confirmar = colombia.filtered(lambda r: r.state == 'draft')
