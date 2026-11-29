@@ -191,7 +191,7 @@ class HrPayslipReembolso(models.Model):
         pagados = self.filtered(lambda r: r.state == 'paid')
         if pagados:
             pasos.append(_('quite el pago de %s con su botón «Sin pagar»', pagados._ne_recibos_con_id()))
-        pasos.append(_('cancele %s con su botón «Cancelar» (administrador de nómina; con permiso de Contabilidad si tiene asiento)', self._ne_recibos_con_id()))
+        pasos.append(_('cancele %s con su botón «Cancelar» (administrador de nómina)', self._ne_recibos_con_id()))
         return _('En este orden: %s', ' '.join('%s) %s.' % (numero, paso) for numero, paso in enumerate(pasos + list(despues), 1)))
 
     def _ne_salida_de_la_duda(self):
