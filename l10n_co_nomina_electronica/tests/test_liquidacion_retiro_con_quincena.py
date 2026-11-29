@@ -31,6 +31,7 @@ class TestLiquidacionRetiroConQuincena(TransactionCase):
         cls.general = cls.env.ref(PREFIJO + 'hr_payroll_structure_co_nomina')
         cls.liquidacion = cls.env.ref(PREFIJO + 'hr_payroll_structure_co_liquidacion')
         cls.prima = cls.env.ref(PREFIJO + 'hr_payroll_structure_co_prima')
+        cls.bonificacion = cls.env.ref(PREFIJO + 'hr_payroll_structure_co_bonificacion')
         cls.n = 0
 
     # ── fixtures ─────────────────────────────────────────────────────
@@ -236,9 +237,39 @@ class TestLiquidacionRetiroConQuincena(TransactionCase):
     def test_lo_que_no_paga_dias_liquidados_pasa(self):
         contrato, _liquidacion = self._liquidado()
         self._recibo(contrato, date(2026, 4, 16), date(2026, 4, 30))._ne_liq_validar_nomina_posterior()          # otro mes
-        self._recibo(contrato, date(2026, 5, 21), date(2026, 5, 31))._ne_liq_validar_nomina_posterior()          # después del retiro: no paga días liquidados
         self._recibo(contrato, date(2026, 5, 1), date(2026, 5, 15), credit_note=True)._ne_liq_validar_nomina_posterior()          # un reembolso
         self._recibo(self._contrato(), date(2026, 5, 16), date(2026, 5, 31))._ne_liq_validar_nomina_posterior()          # otro contrato
+
+    def test_ningun_recibo_que_empiece_despues_del_retiro_se_calcula(self):
+        """Q-122: antes una nómina posterior al retiro pasaba (esta clase lo esperaba) y se pagaba a quien ya no está: sin fecha final en el contrato nada lo frenaba."""
+        casos = (('resto del mes del retiro', None, date(2026, 5, 21), date(2026, 5, 31)), ('mes siguiente', None, date(2026, 6, 1), date(2026, 6, 15)),
+                 ('bonificación', self.bonificacion, date(2026, 5, 21), date(2026, 5, 31)), ('prima del semestre siguiente', self.prima, date(2026, 7, 1), date(2026, 12, 31)))
+        for nombre, estructura, desde, hasta in casos:
+            with self.subTest(nombre):
+                contrato, liquidacion = self._liquidado()
+                self.assertFalse(contrato.date_end, 'Premisa: sin fecha final')
+                recibo = self._recibo(contrato, desde, hasta, estructura=estructura)
+                with self.assertRaisesRegex(UserError, self._nombra(liquidacion) + '.*empieza después'):
+                    recibo.compute_sheet()
+                self.assertFalse(recibo.line_ids)
+
+    def test_la_prima_que_contiene_el_retiro_no_se_calcula_y_la_del_semestre_anterior_si(self):
+        contrato, liquidacion = self._liquidado()
+        with self.assertRaisesRegex(UserError, self._nombra(liquidacion) + '.*prima del semestre'):
+            self._recibo(contrato, date(2026, 1, 1), date(2026, 6, 30), estructura=self.prima)._ne_liq_validar_nomina_posterior()
+        self._recibo(contrato, date(2025, 7, 1), date(2025, 12, 31), estructura=self.prima)._ne_liq_validar_nomina_posterior()
+
+    def test_una_bonificacion_que_empieza_antes_del_retiro_pasa_aunque_se_pague_despues(self):
+        contrato, _liquidacion = self._liquidado()
+        self._recibo(contrato, date(2026, 5, 1), date(2026, 6, 15), estructura=self.bonificacion)._ne_liq_validar_nomina_posterior()
+        self._recibo(contrato, date(2026, 5, 20), date(2026, 5, 31), estructura=self.bonificacion)._ne_liq_validar_nomina_posterior()          # empieza el día del retiro
+
+    def test_el_lote_con_una_persona_retirada_se_detiene_nombrandola(self):
+        retirado, _liquidacion = self._liquidado()
+        activo = self._contrato()
+        recibos = self._recibo(activo, date(2026, 6, 1), date(2026, 6, 15)) | self._recibo(retirado, date(2026, 6, 1), date(2026, 6, 15))
+        with self.assertRaisesRegex(UserError, re.escape(retirado.employee_id.name) + '.*saque este recibo'):
+            recibos.compute_sheet()
 
     def test_una_liquidacion_sin_confirmar_cancelada_o_reembolsada_no_bloquea(self):
         for caso in ('sin confirmar', 'cancelada', 'reembolsada'):
@@ -249,6 +280,7 @@ class TestLiquidacionRetiroConQuincena(TransactionCase):
                 else:
                     liquidacion.write({'state': 'verify' if caso == 'sin confirmar' else 'cancel'})
                 self._recibo(contrato, date(2026, 5, 16), date(2026, 5, 31))._ne_liq_validar_nomina_posterior()
+                self._recibo(contrato, date(2026, 6, 1), date(2026, 6, 15))._ne_liq_validar_nomina_posterior()          # Q-122: tampoco después
 
     # ── Procedimiento 2: el semestre es el del retiro, no el del ingreso ─
     def test_en_procedimiento_2_vale_el_porcentaje_del_semestre_del_retiro(self):

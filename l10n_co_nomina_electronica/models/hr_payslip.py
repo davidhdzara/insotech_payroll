@@ -3331,21 +3331,34 @@ class HrPayslip(models.Model):
                     primas._ne_liq_nombres()))
 
     def _ne_liq_validar_nomina_posterior(self):
-        """El sentido inverso (P0): con una liquidación confirmada, una nómina general del mismo contrato no se calcula ni se confirma si paga días del mes del retiro hasta la fecha de retiro: ya los pagó
-        la liquidación o un recibo que ella restó."""
+        """El sentido inverso (P0 y Q-122): con una liquidación confirmada y no reembolsada del mismo contrato no se calcula ni se confirma (1) ningún recibo, de cualquier estructura, que empiece después del retiro;
+        (2) una nómina general que toque el mes del retiro: ya pagó esos días la liquidación o un recibo que ella restó; (3) una prima cuyo periodo contenga el retiro: la liquidación ya pagó la del semestre. Otro
+        recibo que empieza antes del retiro (una bonificación o comisiones causadas antes y pagadas después) pasa. Sin reembolsos ni recibos de ajuste."""
         general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         liquidacion = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_liquidacion')
-        for recibo in self.filtered(lambda r: r.struct_id == general and r.contract_id and r.date_to and not r.credit_note and not r.l10n_co_ne_is_adjustment):
+        prima = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_prima')
+        for recibo in self.filtered(lambda r: r.contract_id and r.date_from and r.date_to and not r.credit_note and not r.l10n_co_ne_is_adjustment):
             confirmadas = self.sudo().search([
                 ('contract_id', '=', recibo.contract_id.id), ('company_id', '=', recibo.company_id.id), ('struct_id', '=', liquidacion.id), ('state', 'in', ('done', 'paid')),
-                ('credit_note', '=', False), ('l10n_co_ne_is_adjustment', '=', False), ('date_to', '>=', recibo.date_from)])
+                ('credit_note', '=', False), ('l10n_co_ne_is_adjustment', '=', False), ('id', 'not in', recibo.ids)], order='date_to, id')
             for liq in confirmadas:
-                desde = max(liq.date_to.replace(day=1), recibo.contract_id.date_start)
-                if recibo.date_to >= desde and not liq._ne_rete_reembolsado(self.browse()):
-                    raise UserError(_(
-                        'No se puede calcular ni confirmar «%(recibo)s» de %(empleado)s: la liquidación %(liquidacion)s, ya confirmada, cerró los días del %(desde)s al %(hasta)s de ese contrato (los pagó '
-                        'ella o los recibos que restó) y se pagarían dos veces. Cancele este recibo; si hay que corregir, cancele primero la liquidación (o reembólsela y confirme ese reembolso).',
-                        recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name, liquidacion=liq._ne_liq_nombres(), desde=desde, hasta=liq.date_to))
+                retiro = liq.date_to
+                desde = max(retiro.replace(day=1), recibo.contract_id.date_start)
+                if recibo.date_from > retiro:
+                    motivo = _('la liquidación %(liquidacion)s, ya confirmada, retiró ese contrato el %(retiro)s y este recibo empieza después.', liquidacion=liq._ne_liq_nombres(), retiro=retiro)
+                elif recibo.struct_id == general and recibo.date_to >= desde:
+                    motivo = _('la liquidación %(liquidacion)s, ya confirmada, cerró los días del %(desde)s al %(hasta)s de ese contrato (los pagó ella o los recibos que restó) y se pagarían dos veces.',
+                               liquidacion=liq._ne_liq_nombres(), desde=desde, hasta=retiro)
+                elif recibo.struct_id == prima and recibo.date_to >= retiro:
+                    motivo = _('la liquidación %(liquidacion)s, ya confirmada, pagó la prima del semestre hasta el retiro del %(retiro)s y se pagaría dos veces.', liquidacion=liq._ne_liq_nombres(), retiro=retiro)
+                else:
+                    continue
+                if liq._ne_rete_reembolsado(self.browse()):
+                    continue
+                raise UserError(_(
+                    'No se puede calcular ni confirmar «%(recibo)s» de %(empleado)s: %(motivo)s Cancele este recibo. Si la liquidación fue un error, cancélela o reembólsela (y confirme ese reembolso); si la persona '
+                    'reingresó, cree un contrato nuevo; si es un lote, saque este recibo y registre la salida (fecha final del contrato).',
+                    recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name, motivo=motivo))
 
     def _ne_liq_nombres(self):
         nombres = []
