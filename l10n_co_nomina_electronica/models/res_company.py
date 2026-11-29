@@ -14,12 +14,16 @@ de UGPP usan ``l10n_co_ugpp_`` para evitar colisiones con facturación
 electrónica.
 """
 
+import logging
+
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import convert
 from odoo.tools.misc import str2bool
 
 from ..services import dian_utils, nomina_xml_builder
+
+_logger = logging.getLogger(__name__)
 
 # Selecciones compartidas entre la empresa (valor general) y el contrato/empleado (excepción).
 NE_CLASES_RIESGO = [
@@ -99,7 +103,7 @@ class ResCompany(models.Model):
         "AND NOT EXISTS (" + _NE_SQL_ENVIOS_DEL_RECIBO + " AND NOT (e.operation = 'send_test_set' OR e.endpoint = %(hab)s)) "
         "AND NOT EXISTS (SELECT 1 FROM l10n_co_ne_consecutivo c WHERE c.company_id = p.company_id AND c.ambiente = 'produccion' AND c.numero = p.l10n_co_ne_consecutive))")
 
-    # Q-114: las secuencias NUEVAS de documentos que se transmiten a la DIAN nacen sin ceros de relleno (Anexo Técnico V1.0, num. 2.3); ninguna existente cambia.
+    # Q-114: las secuencias NUEVAS de documentos que se transmiten a la DIAN nacen sin ceros de relleno (Anexo Técnico V1.0, num. 2.3); las existentes, ver ``_ne_quitar_relleno_sin_enviar``.
     _NE_CODIGOS_SIN_RELLENO = ('l10n_co_nomina.electronica', 'l10n_co_nomina.ajuste', 'l10n_co_nomina.hab_electronica', 'l10n_co_nomina.hab_ajuste')
 
     def _ne_crear_secuencia_propia(self, plantilla, siguiente=1):
@@ -131,7 +135,7 @@ class ResCompany(models.Model):
                     company._ne_crear_secuencia_propia(plantilla)
 
     def _ne_asegurar_secuencias_de_pruebas(self):
-        """Q-114: crea, a cada compañía colombiana que no las tenga, sus secuencias de pruebas (HNE y HNA). No toca ninguna secuencia existente."""
+        """Q-114: crea, a cada compañía colombiana que no las tenga, sus secuencias de pruebas (HNE y HNA). No toca las secuencias existentes."""
         Secuencia = self.env['ir.sequence'].sudo()
         for company in self.filtered(lambda c: c._ne_es_colombia()):
             for xmlid in ('l10n_co_nomina_electronica.seq_l10n_co_nomina_hab_electronica', 'l10n_co_nomina_electronica.seq_l10n_co_nomina_hab_ajuste'):
@@ -497,12 +501,41 @@ class ResCompany(models.Model):
                     and not self.env['l10n.co.ne.consecutivo'].sudo().search_count([('company_id', '=', compania.id), ('ambiente', '=', 'produccion'), ('prefijo', '=', prefijo)]):
                 siguiente = compania._ne_numero_siguiente(secuencia.sudo())
                 usado = compania._ne_mayor_numero_en_documentos(prefijo, True)
+                motivos = []
                 if siguiente > 1 or usado:
+                    motivos.append(_('la secuencia «%(secuencia)s» va en %(siguiente)s y el mayor número ya asignado en la compañía es %(usado)s', secuencia=secuencia.name, siguiente=siguiente, usado=usado))
+                if secuencia.sudo().padding:
+                    motivos.append(_('la secuencia «%(secuencia)s» rellena con ceros (saldría %(ejemplo)s y el anexo pide no rellenar): ponga su «Tamaño de la secuencia» en 0',
+                                     secuencia=secuencia.name, ejemplo=secuencia.sudo().get_next_char(1)))
+                if motivos:
                     aviso = _(
-                        'En producción no ha viajado todavía ningún consecutivo %(prefijo)s, pero la primera nómina no sería %(prefijo)s1: la secuencia «%(secuencia)s» va en %(siguiente)s y el mayor número ya '
-                        'asignado en la compañía es %(usado)s. Revise esos documentos y «Siguiente número» (Ajustes > Técnico > Secuencias) antes del primer envío; no se corrige solo.',
-                        prefijo=prefijo, secuencia=secuencia.name, siguiente=siguiente, usado=usado)
+                        'En producción no ha viajado todavía ningún consecutivo %(prefijo)s, pero la primera nómina no saldría como %(prefijo)s1: %(motivos)s. Revíselo en Ajustes > Técnico > Secuencias antes del '
+                        'primer envío; no se corrige solo.', prefijo=prefijo, motivos='; '.join(motivos))
             compania.l10n_co_ne_aviso_numeracion = aviso
+
+    def _ne_envio_en_produccion(self, prefijos):
+        """¿Salió a la DIAN en producción algún número con estos prefijos? Cuenta cualquier intento (también el fallido) y, ante la duda, un envío síncrono a una dirección que no sea la de habilitación."""
+        self.ensure_one()
+        if self.env['l10n.co.ne.consecutivo'].sudo().search_count([('company_id', '=', self.id), ('ambiente', '=', 'produccion'), ('prefijo', 'in', prefijos)]):
+            return True
+        return bool(self.env['l10n.co.ne.exchange'].sudo().search_count([('company_id', '=', self.id), ('operation', '=', 'send_sync'), ('endpoint', '!=', self._ne_dian_endpoint('2'))]))
+
+    def _ne_quitar_relleno_sin_enviar(self):
+        """Q-114 (D2): sin ceros de relleno en las secuencias de producción propias de la compañía (nómina y ajuste) con las que nada salió a la DIAN en producción; donde ya viajó un número (o está anotado en el
+        control manual, estando en producción) no se toca. No cambia «Siguiente número», prefijos ni las plantillas del módulo."""
+        Secuencia = self.env['ir.sequence'].sudo().with_context(active_test=False)
+        for compania in self:
+            pares = [(compania.l10n_co_ne_sequence_id.sudo(), compania.l10n_co_ne_payroll_prefix, compania.l10n_co_ne_ultimo_nomina)]
+            pares += [(secuencia, compania.l10n_co_ne_adjust_prefix, compania.l10n_co_ne_ultimo_ajuste)
+                      for secuencia in Secuencia.search([('code', '=', 'l10n_co_nomina.ajuste'), ('company_id', '=', compania.id)])]
+            for secuencia, prefijo, manual in pares:
+                if not secuencia or secuencia.company_id != compania or not secuencia.padding:
+                    continue
+                if (compania._ne_en_produccion() and manual) or compania._ne_envio_en_produccion([p for p in (secuencia.prefix, prefijo) if p]):
+                    _logger.info('Q-114: la secuencia %s conserva su relleno: ya salio un numero a la DIAN en produccion.', secuencia.id)
+                    continue
+                secuencia.write({'padding': 0})
+                _logger.info('Q-114: la secuencia %s queda sin ceros de relleno: nada ha salido a la DIAN en produccion con ella.', secuencia.id)
 
     def _ne_prefijo_consecutivo(self, es_ajuste):
         """Prefijo del consecutivo de la compañía: el de ajuste para una nota, el de nómina para un original. Sin prefijo es un error claro: no se inventa uno (antes caía en 'NE'

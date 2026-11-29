@@ -135,6 +135,10 @@ class TestNumeracionDePruebas(DocumentoFixture, TransactionCase):
         self._poner_siguiente(self.company.l10n_co_ne_sequence_id, 5)
         self.assertIn('NE1', self._aviso())
         self.assertEqual(self._siguiente(self.company.l10n_co_ne_sequence_id), 5, 'No se corrige sola')
+        self._poner_siguiente(self.company.l10n_co_ne_sequence_id, 1)
+        self.company.l10n_co_ne_sequence_id.padding = 10
+        self.assertIn('NE0000000001', self._aviso(), 'El relleno también se avisa')
+        self._poner_siguiente(self.company.l10n_co_ne_sequence_id, 5)
         self._intento_en_produccion('NE4')
         self.assertFalse(self._aviso())
 
@@ -148,28 +152,48 @@ class TestNumeracionDePruebas(DocumentoFixture, TransactionCase):
                 self.assertEqual((len(self._secuencia(codigo, nueva)), self._secuencia(codigo, nueva).padding), (1, 0))
         self.assertEqual(nueva.l10n_co_ne_pre_sequence_id.padding, self.env.ref('l10n_co_nomina_electronica.seq_l10n_co_nomina_temporal').padding)
 
-    def test_la_actualizacion_no_cambia_ninguna_secuencia_existente_y_crea_las_de_pruebas(self):
-        for xmlid in ('seq_l10n_co_nomina_electronica', 'seq_l10n_co_nomina_ajuste'):
-            self.env.ref('l10n_co_nomina_electronica.%s' % xmlid).padding = 10
-        self.company.l10n_co_ne_sequence_id.write({'padding': 10, 'number_next': 37})
-        self._secuencia('ajuste').write({'padding': 8})
-        (self._secuencia('hab_electronica') | self._secuencia('hab_ajuste')).unlink()
+    def _compania(self, nombre):
+        return self.env['res.company'].create({'name': nombre, 'country_id': self.env.ref('base.co').id, 'l10n_co_pila_tipo_aportante': '1', 'l10n_co_pila_forma_presentacion': 'U'})
 
-        def foto(secuencias):
-            secuencias.invalidate_recordset()
-            return {s.id: (s.code, s.prefix, s.padding, s.number_next_actual, s.implementation, s.company_id.id) for s in secuencias}
-        existentes = self.env['ir.sequence'].with_context(active_test=False).search([('code', 'like', 'l10n_co_nomina.%')])
-        antes = foto(existentes)
+    def _propias(self, compania):
+        return compania.l10n_co_ne_sequence_id | self._secuencia('ajuste', compania)
+
+    def _foto(self, secuencias):
+        secuencias.invalidate_recordset()
+        return {s.id: (s.code, s.prefix, s.padding, s.number_next_actual, s.implementation, s.company_id.id) for s in secuencias}
+
+    def _actualizar(self):
         ruta = '%s/migrations/19.0.1.0.3/post-migrate.py' % get_module_path('l10n_co_nomina_electronica')
         spec = importlib.util.spec_from_file_location('post_q114', ruta)
         migracion = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migracion)
         self.env.flush_all()
         migracion.migrate(self.env.cr, '19.0.1.0.2')
-        self.assertEqual(foto(existentes), antes)
+
+    def test_la_actualizacion_quita_el_relleno_solo_donde_nada_salio_en_produccion(self):
+        solo_habilitacion = self._compania('Compañía Solo Habilitación Q-114')
+        envio_dudoso = self._compania('Compañía Envío Real Q-114')
+        for xmlid in ('seq_l10n_co_nomina_electronica', 'seq_l10n_co_nomina_ajuste'):
+            self.env.ref('l10n_co_nomina_electronica.%s' % xmlid).padding = 10
+        for compania in (self.company, solo_habilitacion, envio_dudoso):          # como en una base ya instalada
+            self._propias(compania).write({'padding': 10})
+            compania.l10n_co_ne_sequence_id.write({'number_next': 37})
+        self._intento_en_produccion('NE0000000004')                              # self.company: ya viajó un número en producción
+        self.env['l10n.co.ne.exchange'].create({'company_id': solo_habilitacion.id, 'operation': 'send_test_set', 'endpoint': solo_habilitacion._ne_dian_endpoint('2')})
+        self.env['l10n.co.ne.exchange'].create({'company_id': envio_dudoso.id, 'operation': 'send_sync', 'endpoint': _PRODUCCION})
+        plantillas = self.env['ir.sequence'].with_context(active_test=False).search([('code', 'like', 'l10n_co_nomina.%'), ('company_id', '=', False)])
+        sin_tocar = plantillas | self._propias(envio_dudoso) | self.company.l10n_co_ne_sequence_id | solo_habilitacion.l10n_co_ne_pre_sequence_id
+        antes, de_habilitacion = self._foto(sin_tocar), self._foto(self._propias(solo_habilitacion))
+        (self._secuencia('hab_electronica') | self._secuencia('hab_ajuste')).unlink()
+        self._actualizar()
+        self.assertEqual(self._foto(sin_tocar), antes, 'Donde viajó un número, las plantillas y la temporal no cambian')
+        despues = self._foto(self._propias(solo_habilitacion))
+        self.assertEqual({i: f[:2] + (0,) + f[3:] for i, f in de_habilitacion.items()}, despues, 'Sin envíos reales: solo cambia el relleno')
+        self.assertEqual(solo_habilitacion.l10n_co_ne_sequence_id.get_next_char(37), 'NE37')
+        self.assertEqual(self._secuencia('ajuste').padding, 0, 'La de ajuste de la compañía con envío de nómina no tiene ningún número de ajuste en producción')
         for codigo, prefijo in (('hab_electronica', 'HNE'), ('hab_ajuste', 'HNA')):
             creada = self._secuencia(codigo)
             self.assertEqual((len(creada), creada.prefix, creada.padding, self._siguiente(creada)), (1, prefijo, 0, 1))
         total = self.env['ir.sequence'].search_count([('code', 'like', 'l10n_co_nomina.%')])
-        migracion.migrate(self.env.cr, '19.0.1.0.2')
+        self._actualizar()
         self.assertEqual(self.env['ir.sequence'].search_count([('code', 'like', 'l10n_co_nomina.%')]), total, 'Repetirla no crea otras')
