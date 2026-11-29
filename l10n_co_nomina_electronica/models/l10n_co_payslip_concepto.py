@@ -18,9 +18,10 @@ el modelo rechaza escribir ``sequence`` fuera de la regeneración. NO EJECUTADO 
 
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
+from odoo.tools import float_compare
 from odoo.tools.misc import formatLang
 
-from .hr_payslip import NE_SECCIONES_CONCEPTO
+from .hr_payslip import NE_SECCIONES_CONCEPTO, _NOVEDAD_AUSENCIA_CALENDARIO_CODES, _NOVEDAD_AUSENCIA_WORKED_DAYS_CODES
 
 SECCIONES = NE_SECCIONES_CONCEPTO     # una sola fuente con la colilla (``models/hr_payslip.py``, E11 pieza 5a)
 GRUPO_GERENTE = 'hr_payroll.group_hr_payroll_manager'
@@ -236,16 +237,32 @@ class L10nCoPayslipConcepto(models.Model):
                 Concepto.create(valores)
 
     @api.model
-    def _filas_de_dias(self, recibo, siguiente):
+    def _dias_ya_en_su_concepto(self, lineas_dias, filas):
+        """Q-64: líneas de días de ausencia cuya fila sobra porque la fila pagada de esa ausencia ya muestra esos mismos días. El enlace es el código (el del tipo de la línea de días es el de la regla), solo para los códigos de ausencia, y solo
+        si es único: UNA línea de días y UNA fila de concepto con ese código, con valor, en días y con la misma cantidad. En cualquier otro caso la fila de días se queda."""
+        sobran = lineas_dias.browse()
+        for codigo in _NOVEDAD_AUSENCIA_WORKED_DAYS_CODES | _NOVEDAD_AUSENCIA_CALENDARIO_CODES:
+            dias = lineas_dias.filtered(lambda w: w.work_entry_type_id.code == codigo)
+            conceptos = [fila for fila in filas if fila['regla'].code == codigo]
+            if len(dias) != 1 or len(conceptos) != 1:
+                continue
+            concepto = conceptos[0]
+            if concepto['total'] and concepto['unidad'] == 'dias' and not float_compare(concepto['cantidad'], dias.number_of_days, precision_digits=2):
+                sobran |= dias
+        return sobran
+
+    @api.model
+    def _filas_de_dias(self, recibo, siguiente, filas):
         """Filas de días bajo la del sueldo: solo las que NO se pagan con él (ausencias), cada una en su fila. Q-64 (David, 27-nov): la fila «Asistencia» se quitó; repetía, sin valor, los días del «Sueldo Básico»
-        (asistencia, festivos trabajados, descansos remunerados y ajuste del mes comercial: ``_ne_tipos_dias_de_asistencia``). El desglose por fecha sigue en la pestaña de días trabajados. Las filas de días no se
-        editan."""
+        (asistencia, festivos trabajados, descansos remunerados y ajuste del mes comercial: ``_ne_tipos_dias_de_asistencia``). Tampoco sale la de una ausencia que su concepto pagado ya muestra con los mismos días
+        (``_dias_ya_en_su_concepto``; ``filas`` son las de ``_ne_filas_de_concepto``). El desglose por fecha sigue en la pestaña de días trabajados. Las filas de días no se editan."""
         # v19: se excluye la línea «fuera de contrato» (``code == 'OUT'``). v19 la agrega cuando la versión empieza o termina a mitad del periodo
         # (``hr_payroll/models/hr_payslip.py:951-958``); no se paga (el ``hr_payslip_worked_days.py:43`` nativo le pone importe 0: R16) y no es un día trabajado que
         # mostrar bajo el sueldo. ``code`` es el related del tipo de entrada de trabajo (``hr_work_entry_type_out_of_contract``). v18 no genera esta línea.
         tipos = recibo._ne_tipos_dias_de_asistencia()
         lineas = recibo.worked_days_line_ids.sorted(lambda w: (w.sequence, w.id)).filtered(
             lambda w: (w.number_of_days or w.number_of_hours) and w.code != 'OUT' and w.work_entry_type_id not in tipos)
+        lineas -= self._dias_ya_en_su_concepto(lineas, filas)
         return [{'slip_id': recibo.id, 'sequence': siguiente(), 'name': dia.name or dia.work_entry_type_id.name, 'origen': 'dias',
                  'worked_day_id': dia.id, 'quantity': dia.number_of_days, 'unidad': 'dias', 'rate': 0.0} for dia in lineas]
 
@@ -266,7 +283,8 @@ class L10nCoPayslipConcepto(models.Model):
             return secuencia
 
         seccion_actual, dias_puestos = None, False
-        for fila in recibo._ne_filas_de_concepto():
+        filas = recibo._ne_filas_de_concepto()
+        for fila in filas:
             seccion, linea, regla, ajuste, entrada, tipo = (
                 fila['seccion'], fila['linea'], fila['regla'], fila['ajuste'], fila['entrada'], fila['tipo'])
             if seccion != seccion_actual:
@@ -285,5 +303,5 @@ class L10nCoPayslipConcepto(models.Model):
             if (not dias_puestos and seccion == 'devengados' and regla.l10n_co_ne_dian_concept == 'Sueldo'
                     and recibo.struct_id.use_worked_day_lines and recibo.l10n_co_ne_oculta_pagina_novedades):          # .328: en liquidación los días siguen en la pestaña nativa (los de aquí serían los del contrato entero)
                 dias_puestos = True
-                valores.extend(self._filas_de_dias(recibo, siguiente))
+                valores.extend(self._filas_de_dias(recibo, siguiente, filas))
         return valores

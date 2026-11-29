@@ -357,6 +357,31 @@ class TestConceptosDePago(TransactionCase):
         self.assertEqual(filas.filtered(lambda f: f.origen == 'dias'), siguiente)
         self.assertIn(linea, recibo.worked_days_line_ids)
 
+    def _dias_de(self, recibo, xmlid, dias):
+        """Una línea de días de una ausencia del módulo en un recibo ya creado."""
+        return self.env['hr.payslip.worked_days'].create({
+            'payslip_id': recibo.id, 'work_entry_type_id': self.env.ref('l10n_co_nomina_electronica.%s' % xmlid).id, 'number_of_days': dias,
+            'number_of_hours': dias * 7.0, 'sequence': 99})
+
+    def _lineas_en_filas_de_dias(self, recibo):
+        return set(recibo.l10n_co_concepto_ids.filtered(lambda f: f.origen == 'dias').mapped('worked_day_id').ids)
+
+    def test_05c_la_fila_de_dias_de_una_ausencia_sobra_solo_si_su_concepto_pagado_muestra_los_mismos_dias(self):
+        """Q-64: con una fila pagada de los mismos días la fila de días no sale; sin valor (licencia no remunerada) o con otra cantidad, se queda."""
+        recibo = self._recibo()
+        vacaciones = self._dias_de(recibo, 'hr_work_entry_type_co_vac', 3.0)
+        sin_pago = self._dias_de(recibo, 'hr_work_entry_type_co_lic_nr', 1.0)
+        recibo.compute_sheet()
+        pagada = self._fila(recibo, 'CO_VAC')
+        self.assertEqual((pagada.quantity, pagada.unidad), (3.0, 'dias'), 'Premisa: el concepto paga y muestra los 3 días')
+        self.assertTrue(pagada.total)
+        self.assertFalse(self._total(recibo, 'CO_LIC_NR'), 'Premisa: la licencia no remunerada no tiene valor')
+        self.assertEqual(self._lineas_en_filas_de_dias(recibo), {sin_pago.id})
+        self.assertIn(vacaciones, recibo.worked_days_line_ids, 'La pestaña de días trabajados la conserva')
+        vacaciones.number_of_days = 2.0                      # el concepto sigue mostrando 3: difieren
+        self.Concepto._regenerar_de_recibos(recibo)
+        self.assertEqual(self._lineas_en_filas_de_dias(recibo), {vacaciones.id, sin_pago.id})
+
     def test_06_los_totales_del_pie_salen_de_las_lineas_y_coinciden_con_las_filas(self):
         recibo = self._recibo()
         por_seccion = {}
