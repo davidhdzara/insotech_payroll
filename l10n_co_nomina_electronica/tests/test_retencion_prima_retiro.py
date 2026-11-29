@@ -129,8 +129,8 @@ class TestRetencionPrimaRetiro(TestRetefuenteMes):
         contrato = self._mensual(salario=12000000.0, date_start=date(2026, 6, 1))
         self._mes(contrato, 8, hecho=True)
         recibo = self._recibo(contrato, date(2026, 9, 1), date(2026, 9, 30), novedades=[('CO_BONIF_RET', 4000000.0)], calculado=False)
-        with self.assertRaisesRegex(UserError, 'faltan los recibos de nómina confirmados de %s, %s' % tuple(
-                format_date(self.env, date(2026, mes, 1), date_format='MMMM yyyy') for mes in (6, 7))):
+        junio, julio = (format_date(self.env, date(2026, mes, 1), date_format='MMMM yyyy') for mes in (6, 7))
+        with self.assertRaisesRegex(UserError, 'faltan los recibos de nómina confirmados de %s, %s' % (junio, julio)):
             recibo.compute_sheet()
         recibo.write({'input_line_ids': [(0, 0, {'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_retiro_promedio').id, 'amount': 12000000.0})]})
         recibo.compute_sheet()
