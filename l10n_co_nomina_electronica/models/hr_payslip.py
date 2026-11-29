@@ -1438,12 +1438,18 @@ class HrPayslip(models.Model):
             confirmados = self._ne_solo_colombia().filtered(lambda r: r.state in ('validated', 'paid'))
             confirmados._ne_liq_validar_anulacion()
             self._ne_rete_validar_anulacion(confirmados)          # R-2: lo que sumó la retención de un cierre confirmado no sale del mes
+            if vals['state'] == 'cancel':          # Q-96: cancelar el recibo dejaría su reembolso restando solo (asiento, retención, PILA)
+                confirmados._ne_exigir_cancelar_antes_su_reembolso(van_juntos=self)
+            confirmados._ne_exigir_que_nadie_ocupe_su_periodo(van_juntos=self)
+        if vals.get('state') == 'draft':          # Q-96: aquí pasan el botón, el lote y cualquier escritura que vuelva editable un recibo
+            self.filtered(lambda r: r.state != 'draft')._ne_exigir_que_ningun_reembolso_lo_anule()
         # Clase A (.335): un recibo de un documento mensual que pierde un pago (anular, borrador, cancelar, lote o cualquier otra escritura) no puede dejar enviable un XML que lo lleva.
         vigilados = self.filtered('l10n_co_ne_documento_id') if self._NE_CAMPOS_DEL_PAGO.intersection(vals) else self.browse()
         antes = {recibo.id: recibo.sudo()._ne_pagos_vigentes() for recibo in vigilados}
-        por_confirmar = (self.filtered(lambda r: r.credit_note and r.state not in ('validated', 'paid'))
+        por_confirmar = (self.filtered(lambda r: vals.get('credit_note', r.credit_note) and r.state not in ('validated', 'paid'))
                          if vals.get('state') in ('validated', 'paid') else self.browse())
         res = super().write(vals)
+        por_confirmar._ne_exigir_recibo_que_respalde()          # Q-96: con los datos ya escritos (el vínculo puede venir en el mismo ``write``); el error deshace todo
         perdieron = vigilados.filtered(lambda r: not antes[r.id] <= r.sudo()._ne_pagos_vigentes())
         for reembolso in por_confirmar:          # Q-96: el original queda igual, pero lo que paga ya no puede viajar
             perdieron |= reembolso.sudo().origin_payslip_id._ne_reembolsos()[0].filtered('l10n_co_ne_documento_id').with_env(self.env)
@@ -1956,36 +1962,33 @@ class HrPayslip(models.Model):
         la MISMA estructura con periodos que se cruzan duplicarían días e IBC en el
         consolidado. Estructuras distintas (liquidación, prima, bonificaciones) pueden
         cruzarse con la nómina regular por diseño; notas de ajuste y notas crédito se cruzan
-        con su original. Solo valida al confirmar (hacia adelante)."""
+        con su original, y un recibo que su reembolso anula entero y sin pago no ocupa su
+        periodo (Q-96: «Corregir»). Solo valida al confirmar (hacia adelante)."""
         vigentes = self.filtered(
             lambda s: not s.l10n_co_ne_is_adjustment and not s.credit_note)
+        vigentes -= vigentes.filtered(lambda s: s._ne_anulado_entero(self))
         for slip in vigentes:
-            otros = self.search([
-                ('id', '!=', slip.id),
-                ('employee_id', '=', slip.employee_id.id),
-                ('company_id', '=', slip.company_id.id),
-                ('struct_id', '=', slip.struct_id.id),
-                ('state', 'in', ('validated', 'paid')),
-                ('credit_note', '=', False),
-                ('l10n_co_ne_is_adjustment', '=', False),
-                ('date_from', '<=', slip.date_to),
-                ('date_to', '>=', slip.date_from),
-            ])
+            otros = self.search(slip._ne_dominio_de_solape())
             # Recibos del mismo lote que se confirman a la vez.
             otros |= (vigentes - slip).filtered(
                 lambda o: o.employee_id == slip.employee_id
                 and o.company_id == slip.company_id and o.struct_id == slip.struct_id
                 and o.date_from <= slip.date_to and o.date_to >= slip.date_from)
+            otros = otros.filtered(lambda o: not o._ne_anulado_entero(self))
             if otros:
                 otro = otros[0]
-                raise UserError(_(
+                mensaje = _(
                     'No se puede confirmar "%(slip)s" (%(desde)s a %(hasta)s): el periodo se '
                     'cruza con "%(otro)s" (%(o_desde)s a %(o_hasta)s) del mismo empleado '
                     '%(employee)s y la misma estructura, y duplicaría días e IBC. Corrija las '
                     'fechas o cancele uno de los dos recibos.',
                     slip=slip._ne_referencia(), desde=slip.date_from, hasta=slip.date_to,
                     otro=otro._ne_referencia(), o_desde=otro.date_from,
-                    o_hasta=otro.date_to, employee=slip.employee_id.name))
+                    o_hasta=otro.date_to, employee=slip.employee_id.name)
+                if otro.sudo().related_payslip_ids.filtered(lambda r: r.credit_note and r.state != 'cancel') and otro.sudo()._ne_figura_pagado():
+                    mensaje = _('%(mensaje)s "%(otro)s" tiene reembolso pero figura pagado: si NO se pagó, quite su pago («Sin pagar»); si sí se pagó, la devolución va como «Reintegro» y lo que faltó por pagar es '
+                                'salario de un recibo posterior.', mensaje=mensaje, otro=otro._ne_referencia())
+                raise UserError(mensaje)
 
 
     # Plantilla nativa de la colilla (hr_payroll): se resuelve SIEMPRE por xmlid, nunca "la primera" que devuelva la
@@ -5148,6 +5151,9 @@ class HrPayslip(models.Model):
 
     def action_payslip_cancel(self):
         colombia = self._ne_solo_colombia()
+        confirmados = colombia.filtered(lambda r: r.state in ('validated', 'paid'))
+        confirmados._ne_exigir_cancelar_antes_su_reembolso(van_juntos=self)          # Q-96: antes de reversar libranzas y asiento
+        confirmados._ne_exigir_que_nadie_ocupe_su_periodo(van_juntos=self)
         colombia._ne_aplicar_libranzas(revertir=True)
         res = super().action_payslip_cancel()
         colombia._ne_refrescar_ibc_mensual()

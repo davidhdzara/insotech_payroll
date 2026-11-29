@@ -4,9 +4,13 @@
 
 Odoo 19 liga el reembolso con su original (``origin_payslip_id``; ``hr_payroll/models/hr_payslip.py`` ``_action_refund_payslips``), así que el emparejamiento de v18 por pago, orden y líneas se cambia por ese vínculo.
 Anulado: exactamente un reembolso confirmado ligado, con sus líneas en contrario. Si no se puede saber qué anuló un reembolso (ligado con otras líneas, más de uno, o sin vínculo) no se adivina: es una duda que
-detiene, con su salida."""
+detiene, con su salida.
 
-from odoo import _, models
+Protecciones: un recibo con un reembolso ligado sin cancelar no se elimina ni vuelve a borrador; con uno confirmado no se cancela si el reembolso no va en la operación; un reembolso solo se confirma sobre su recibo
+confirmado y sin otro reembolso. En v19 «Ajustar recibo > Corregir» hace el reembolso y un recibo nuevo del mismo periodo: el recibo anulado entero y sin pago no ocupa su periodo (se puede confirmar el corregido) y,
+mientras otro recibo lo ocupe, su reembolso no se cancela ni vuelve a borrador."""
+
+from odoo import _, api, models
 from odoo.exceptions import UserError
 from odoo.tools import float_is_zero, float_round
 
@@ -73,6 +77,93 @@ class HrPayslipReembolso(models.Model):
             raise UserError(_('%s fue anulado por un reembolso confirmado: no se transmite a la DIAN.', ', '.join('«%s»' % r._ne_referencia() for r in anulados)))
         if dudas:
             raise UserError(' '.join(dudas))
+
+    # ── el periodo: lo anulado entero no lo ocupa ────────────────────
+    def _ne_anulado_entero(self, operacion):
+        """¿Un reembolso confirmado (o que se confirma en ``operacion``), con sus líneas en contrario, lo anula y no figura pagado? Entonces no ocupa su periodo."""
+        self.ensure_one()
+        if self.credit_note or self.l10n_co_ne_is_adjustment:
+            return False
+        recibo = self.sudo()
+        reembolsos = recibo.related_payslip_ids.filtered(lambda r: r.credit_note and (r.state in _CONFIRMADOS or (r.id in operacion.ids and r.state != 'cancel')))
+        if len(reembolsos) != 1 or reembolsos._ne_huella_de_lineas(-1) != recibo._ne_huella_de_lineas():
+            return False
+        return not recibo._ne_figura_pagado()
+
+    def _ne_dominio_de_solape(self):
+        """Los recibos confirmados que cruzan el periodo de este: mismo empleado, compañía y estructura; ni notas de ajuste ni notas crédito."""
+        self.ensure_one()
+        return [
+            ('id', '!=', self.id), ('employee_id', '=', self.employee_id.id), ('company_id', '=', self.company_id.id), ('struct_id', '=', self.struct_id.id), ('state', 'in', _CONFIRMADOS),
+            ('credit_note', '=', False), ('l10n_co_ne_is_adjustment', '=', False), ('date_from', '<=', self.date_to), ('date_to', '>=', self.date_from)]
+
+    def _ne_exigir_que_nadie_ocupe_su_periodo(self, van_juntos):
+        """``self``: recibos confirmados que van a dejar de estarlo. De ellos, el reembolso que libera el periodo de su recibo: si otro recibo confirmado ya lo ocupa (el corregido), primero ese."""
+        for reembolso in self._ne_solo_colombia().filtered(lambda r: r.credit_note and r.state in _CONFIRMADOS):
+            original = reembolso.sudo().origin_payslip_id
+            if not original or original in van_juntos.sudo() or original.state not in _CONFIRMADOS or not original._ne_anulado_entero(self.browse()):
+                continue
+            otros = self.sudo().search(original._ne_dominio_de_solape()) - van_juntos.sudo()
+            otros = otros.filtered(lambda r: not r._ne_anulado_entero(self.browse()))
+            if otros:
+                raise UserError(_(
+                    'No se puede cancelar ni volver a borrador el reembolso %(reembolso)s de %(empleado)s: su recibo %(original)s volvería a ocupar el periodo %(desde)s a %(hasta)s, que ya ocupa %(otros)s. '
+                    'Cancele primero %(otros)s con su botón «Cancelar» (si figura pagado, antes «Sin pagar») y vuelva a intentarlo.', reembolso=reembolso._ne_recibos_con_id(), empleado=reembolso.employee_id.name,
+                    original=original._ne_recibos_con_id(), desde=original.date_from, hasta=original.date_to, otros=otros._ne_recibos_con_id()))
+
+    # ── un recibo reembolsado no se elimina ni vuelve a borrador ─────
+    def _ne_reembolsos_que_lo_protegen(self, van_juntos=None):
+        """Los reembolsos por los que este recibo no se elimina ni vuelve a borrador: sin él (Odoo borra el vínculo) o con otras líneas, el reembolso quedaría restando sin saberse qué anula. Cuenta todo reembolso
+        ligado sin cancelar, sin comparar líneas. ``van_juntos``: los que se eliminan en la misma operación."""
+        self.ensure_one()
+        if not self.id or self.credit_note or self.l10n_co_ne_is_adjustment or not self._ne_solo_colombia():
+            return self.browse()
+        reembolsos = self.sudo().related_payslip_ids.filtered(lambda r: r.credit_note and r.state != 'cancel')
+        if van_juntos:
+            reembolsos -= van_juntos.sudo()
+        return reembolsos.sorted('id')
+
+    def _ne_exigir_que_ningun_reembolso_lo_anule(self, van_juntos=None):
+        for recibo in self:
+            reembolsos = recibo._ne_reembolsos_que_lo_protegen(van_juntos)
+            if reembolsos:
+                salida = reembolsos._ne_en_este_orden(_(
+                    'decida sobre %s: si ese pago es real, consérvelo confirmado; si no, cancélelo (ya podrá volverlo a borrador o eliminarlo)', recibo._ne_recibos_con_id()))
+                raise UserError(_('No se puede eliminar ni volver a borrador %(recibo)s de %(empleado)s: tiene el reembolso %(reembolsos)s. %(salida)s',
+                                  recibo=recibo._ne_recibos_con_id(), empleado=recibo.employee_id.name, reembolsos=reembolsos._ne_recibos_con_id(), salida=salida))
+
+    @api.ondelete(at_uninstall=False)
+    def _ne_no_eliminar_lo_reembolsado(self):
+        self._ne_exigir_que_ningun_reembolso_lo_anule(van_juntos=self)
+
+    # ── cancelar y confirmar ─────────────────────────────────────────
+    def _ne_exigir_cancelar_antes_su_reembolso(self, van_juntos):
+        """``self``: recibos confirmados que se van a cancelar. Con un reembolso confirmado ligado que no vaya en la operación, se detiene."""
+        for recibo in self._ne_solo_colombia().filtered(lambda r: not r.credit_note and not r.l10n_co_ne_is_adjustment):
+            reembolsos = recibo.sudo().related_payslip_ids.filtered(lambda r: r.credit_note and r.state in _CONFIRMADOS) - van_juntos.sudo()
+            if reembolsos:
+                raise UserError(_(
+                    'No se puede cancelar %(recibo)s de %(empleado)s: tiene el reembolso confirmado %(reembolsos)s, que quedaría restando solo. %(salida)s', recibo=recibo._ne_recibos_con_id(),
+                    empleado=recibo.employee_id.name, reembolsos=reembolsos._ne_recibos_con_id(), salida=reembolsos._ne_en_este_orden(_('cancele %s', recibo._ne_recibos_con_id()))))
+
+    def _ne_exigir_recibo_que_respalde(self):
+        """``self``: reembolsos recién confirmados. Cada uno necesita estar ligado a un recibo confirmado (antes o en la misma operación), que no sea otro reembolso y que no tenga además otro reembolso confirmado."""
+        for reembolso in self._ne_solo_colombia().sorted('id'):
+            original = reembolso.sudo().origin_payslip_id
+            if not original:
+                motivo = _('no está ligado a ningún recibo (se hizo a mano): créelo desde el recibo que devuelve')
+            elif original.credit_note:
+                motivo = _('devuelve otro reembolso (%s)', original._ne_recibos_con_id())
+            elif original.state not in _CONFIRMADOS:
+                motivo = _('su recibo %s no está confirmado', original._ne_recibos_con_id())
+            else:
+                otros = original.related_payslip_ids.filtered(lambda r: r.credit_note and r.id != reembolso.id and r.state in _CONFIRMADOS)
+                if not otros:
+                    continue
+                motivo = _('su recibo %(recibo)s ya tiene el reembolso %(otros)s', recibo=original._ne_recibos_con_id(), otros=otros._ne_recibos_con_id())
+            raise UserError(_(
+                'No se puede confirmar el reembolso %(reembolso)s de %(empleado)s (%(desde)s a %(hasta)s): %(motivo)s. Cancele este reembolso, o confirme primero el recibo que devuelve.',
+                reembolso=reembolso._ne_recibos_con_id(), empleado=reembolso.employee_id.name, desde=reembolso.date_from, hasta=reembolso.date_to, motivo=motivo))
 
     # ── los mensajes ─────────────────────────────────────────────────
     def _ne_recibos_con_id(self):

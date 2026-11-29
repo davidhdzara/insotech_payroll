@@ -10,9 +10,12 @@ el comportamiento nativo.
 
 Volver a borrador (.333): el nativo ``action_draft`` del lote escribe ``state = 'draft'`` en sus recibos sin pasar por su cancelacion
 (``hr_payroll/models/hr_payslip_run.py:251-267``): el asiento sigue ligado al recibo (al confirmar de nuevo no se crea otro) y la cuota de libranza
-sigue aplicada. En companias colombianas se detiene y pide cancelar recibo por recibo, que si reversa las dos cosas."""
+sigue aplicada. En companias colombianas se detiene y pide cancelar recibo por recibo, que si reversa las dos cosas.
 
-from odoo import _, fields, models
+Recibos reembolsados (Q-96): «A borrador» y el borrado del lote se detienen nombrándolos. El borrado del lote borra sus recibos por cascada en la base, sin pasar por el borrado del recibo: por eso la protección se
+repite aquí."""
+
+from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
 
@@ -68,11 +71,28 @@ class HrPayslipRun(models.Model):
         return super(HrPayslipRun, self.with_context(ne_lote_por_tramo=True)).generate_payslips(version_ids=version_ids, employee_ids=employee_ids)
 
     def action_draft(self):
+        self._ne_exigir_lote_sin_reembolsados(_('No se puede devolver el lote a borrador'), self.slip_ids.filtered(lambda s: s.state != 'draft'))
         self._ne_validar_volver_a_borrador()
         colombia = self.slip_ids._ne_solo_colombia()
         res = super().action_draft()
         colombia._ne_olvidar_pago()          # el lote no pasa por ``action_payslip_draft``
         return res
+
+    @api.ondelete(at_uninstall=False)
+    def _ne_no_eliminar_con_recibos_reembolsados(self):
+        self._ne_exigir_lote_sin_reembolsados(_('No se puede eliminar el lote'), self.slip_ids, van_juntos=self.slip_ids)
+
+    def _ne_exigir_lote_sin_reembolsados(self, que, recibos, van_juntos=None):
+        detalle, estorban = [], self.env['hr.payslip']
+        for recibo in recibos:
+            reembolsos = recibo._ne_reembolsos_que_lo_protegen(van_juntos)
+            if reembolsos:
+                estorban |= reembolsos
+                detalle.append(_('%(recibo)s de %(empleado)s, con el reembolso %(reembolsos)s', recibo=recibo._ne_recibos_con_id(), empleado=recibo.employee_id.name, reembolsos=reembolsos._ne_recibos_con_id()))
+        if detalle:
+            raise UserError(_(
+                '%(que)s: hay recibos reembolsados (%(detalle)s). %(salida)s', que=que, detalle='; '.join(detalle),
+                salida=estorban._ne_en_este_orden(_('cancele los recibos que no se pagaron o estaban mal, conserve confirmados los que sí se pagaron y vuelva a intentarlo'))))
 
     def _ne_validar_volver_a_borrador(self):
         """Los cancelados ya se reversaron; los pagados los rechaza el nativo con su propio mensaje."""
