@@ -12,7 +12,7 @@ from odoo.tests.common import TransactionCase, tagged
 
 from odoo.addons.l10n_co_nomina_electronica.services import documento_merge, dian_utils, nomina_xml_builder
 
-from .common_documento import DocumentoFixture
+from .common_documento import DocumentoFixture, numerar_como_produccion
 from .common_version import confirmar_a_mano
 from .test_documento_merge import _recibo as _datos_recibo
 
@@ -140,6 +140,7 @@ class TestDocumentoXml(DocumentoFixture, TransactionCase):
         self.assertEqual(datos['fechas_pagos'], ['2026-03-15'])
 
     def test_numeracion_del_documento(self):
+        numerar_como_produccion(self)          # Q-114: la compañía de la prueba está en habilitación y aquí se prueba la numeración de producción
         doc = self._documento(date(2024, 3, 1))
         datos = self._datos(doc)
         self.assertEqual(datos['numero_secuencia']['Prefijo'], 'NE')
