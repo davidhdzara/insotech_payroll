@@ -111,6 +111,7 @@ class ResConfigSettings(models.TransientModel):
         related='company_id.l10n_co_ne_bloquear_extemporaneo', readonly=False)
     l10n_co_ne_redondeo_dias = fields.Selection(related='company_id.l10n_co_ne_redondeo_dias', readonly=False)
     l10n_co_ne_exigir_meses_variable = fields.Boolean(related='company_id.l10n_co_ne_exigir_meses_variable', readonly=False)
+    l10n_co_ne_avisar_desde = fields.Date(related='company_id.l10n_co_ne_avisar_desde', readonly=False)
 
     # PILA
     l10n_co_pila_tipo_aportante = fields.Selection(related='company_id.l10n_co_pila_tipo_aportante', readonly=False)

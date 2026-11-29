@@ -818,6 +818,10 @@ class ResCompany(models.Model):
              'el documento. Apagado por defecto: no cambia nada hasta activarlo. Es una política de la compañía, no una '
              'regla de la DIAN (el Anexo no valida el plazo).')
 
+    l10n_co_ne_avisar_desde = fields.Date(
+        string='Avisar al empleado desde',
+        help='Los recibos cuyo periodo termina antes de esta fecha se confirman sin correo automático al empleado; el PDF se genera igual. Vacío: Odoo avisa siempre. No cambia los envíos que se piden en «Enviar y Procesar».')
+
     l10n_co_ne_exigir_meses_variable = fields.Boolean(
         string='Exigir meses completos para promediar lo variable', default=False,
         help='Si está marcado, un recibo de prima no se confirma cuando faltan en el sistema recibos confirmados de algún mes que entra en el promedio del salario variable y no se digitó la novedad «Variables no registradas '
