@@ -1947,6 +1947,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_sin_solape()
         colombia._ne_validar_cuenta_neto()
         colombia._ne_validar_cuentas_reintegro()
+        colombia._ne_validar_cuentas_retencion_aparte()          # Q-127
         colombia._ne_validar_pacto_no_salarial()
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas

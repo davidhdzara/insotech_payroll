@@ -134,7 +134,34 @@ class TestRetencionPrimaRetiro(TestRetefuenteMes):
             recibo.compute_sheet()
         recibo.write({'input_line_ids': [(0, 0, {'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_retiro_promedio').id, 'amount': 12000000.0})]})
         recibo.compute_sheet()
-        self.assertAlmostEqual(self._retiro(recibo), self._esperado_bonificacion(recibo, 4000000.0, 12000000.0), delta=1.0)
+        # Sobre 12.000.000: salud 4 % = 480.000; pensión 4 % = 480.000 y fondo de solidaridad 1 % = 120.000.
+        self.assertAlmostEqual(self._retiro(recibo), self._esperado_bonificacion(recibo, 4000000.0, 12000000.0, aporte_salud=480000.0, aporte_pension=600000.0), delta=1.0)
+
+    def test_el_fondo_de_solidaridad_calculado_es_el_de_la_regla(self):
+        for salario in (5000000.0, 12000000.0, 30000000.0, 40000000.0):
+            with self.subTest(salario=salario):
+                recibo = self._mes(self._mensual(salario=salario), 9)
+                ibc = self._total(recibo, 'CO_IBC_SP')
+                self.assertAlmostEqual(-self._total(recibo, 'CO_FSP'), ibc * recibo._ne_rete_fsp_pct(ibc) / 100.0, delta=1.0)
+
+    def test_la_bonificacion_por_retiro_del_mes_cuenta_para_el_umbral_de_la_indemnizacion(self):
+        with patch.object(type(self.env['hr.payslip']), '_ne_rete_tarifa_de_la_bonificacion', lambda s: 0.0):
+            solo = self._mes(self._mensual(salario=12000000.0), 9, novedades=[('CO_INDEMNIZ', 10000000.0)])
+            self.assertEqual(self._retiro(solo), 0.0)
+            con_bonificacion = self._mes(self._mensual(salario=12000000.0), 9, novedades=[('CO_INDEMNIZ', 10000000.0), ('CO_BONIF_RET', 12000000.0)])
+            self.assertAlmostEqual(self._retiro(con_bonificacion), 1500000.0, delta=1.0)
+
+    def test_sin_cuenta_en_la_retencion_aparte_no_se_confirma(self):
+        recibo = self._mes(self._mensual(), 9, novedades=[('CO_PRIMA', 12000000.0)])
+        self.assertLess(self._total(recibo, 'CO_PRIMA_RETE'), 0.0)
+        recibo._ne_validar_cuentas_retencion_aparte()          # sin contabilidad configurada en la estructura no se detiene
+        cuenta = self.env['account.account'].sudo().create({'code': '237099', 'name': 'Cuenta de prueba Q-127', 'account_type': 'liability_current', 'company_ids': [(6, 0, self.company.ids)]})
+        reglas = self.general.rule_ids.sudo().with_company(self.company)
+        reglas.filtered(lambda r: r.code == 'CO_SALUD_EMP').account_debit = cuenta
+        with self.assertRaisesRegex(UserError, 'ponga la cuenta por pagar de .*CO_PRIMA_RETE'):
+            recibo._ne_validar_cuentas_retencion_aparte()
+        reglas.filtered(lambda r: r.code == 'CO_PRIMA_RETE').account_debit = cuenta
+        recibo._ne_validar_cuentas_retencion_aparte()
 
     # ── dónde queda ──
     def test_la_nomina_electronica_suma_las_tres_retenciones_y_la_dian_es_el_tercero(self):

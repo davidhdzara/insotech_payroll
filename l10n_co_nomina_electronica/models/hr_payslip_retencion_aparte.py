@@ -15,7 +15,10 @@ from dateutil.relativedelta import relativedelta
 
 from odoo import models, _
 from odoo.exceptions import UserError
+from odoo.tools import float_is_zero
 from odoo.tools.misc import format_date
+
+from .hr_payslip_retencion import RETENCIONES_APARTE
 
 _CONFIRMADOS = ('done', 'paid')
 _ABIERTOS = ('draft', 'verify')
@@ -85,6 +88,20 @@ class HrPayslipRetencionAparte(models.Model):
                     'No se pueden confirmar a la vez %(recibos)s de %(empleado)s: la retención de la prima suma la del semestre. Confírmelos uno por uno y pulse «Calcular hoja» en el siguiente antes de confirmarlo.',
                     recibos=', '.join('«%s»' % (r.number or r.name) for r in grupo), empleado=grupo[0].employee_id.name))
 
+    # ── cuenta (diseño, punto 6) ──
+    def _ne_validar_cuentas_retencion_aparte(self):
+        """Si la estructura contabiliza, una retención de prima o de retiro con valor necesita su cuenta: sin ella el asiento la cuadraría en silencio contra la cuenta por defecto del diario."""
+        for recibo in self._ne_solo_colombia():
+            lineas = recibo.line_ids.filtered(lambda l: l.code in RETENCIONES_APARTE and not float_is_zero(l.total, precision_digits=2))
+            if not lineas or not recibo.struct_id.rule_ids.with_company(recibo.company_id).filtered(lambda r: r.account_debit or r.account_credit):
+                continue
+            sin_cuenta = lineas.salary_rule_id.with_company(recibo.company_id).filtered(lambda r: not (r.account_debit or r.account_credit))
+            if sin_cuenta:
+                raise UserError(_(
+                    'No se puede contabilizar %(recibo)s de %(empleado)s: ponga la cuenta por pagar de %(reglas)s (estructura «%(estructura)s», compañía «%(compania)s») en «Cuenta de débito» y deje vacía la de crédito, en '
+                    'Nómina > Configuración > Nómina Colombia > Cuentas Contables.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name, estructura=recibo.struct_id.name,
+                    compania=recibo.company_id.name, reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in sin_cuenta)))
+
     # ── retiro: indemnización y bonificación ──
     def _ne_rete_hay_retiro(self, result_rules):
         self.ensure_one()
@@ -101,22 +118,46 @@ class HrPayslipRetencionAparte(models.Model):
                 '«reglas_excluidas» en Nómina > Configuración > Parámetros de reglas salariales.', recibo=self.number or self.name, reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in dobles)))
 
     def _ne_rete_ingreso_depurado_del_mes(self, result_rules):
-        """Ingreso gravable del mes del retiro ya depurado (la depuración mensual): este recibo y los confirmados del mes, con la prima pagada en el mes y sin la indemnización (DIAN 43115 de 2004)."""
+        """Ingreso gravable del mes del retiro ya depurado (la depuración mensual): todos los ingresos laborales del mes de este recibo y de los confirmados, incluidas la prima y la bonificación por retiro, y sin la
+        indemnización (DIAN 43115 de 2004)."""
         self.ensure_one()
         base, ibc, salud, pension = self._ne_rete_propias(result_rules) if self._ne_rete_codigo() else (0.0, 0.0, 0.0, 0.0)
-        base += self._ne_rete_valor_concepto(result_rules, _PRIMA)
+        aparte = (_PRIMA, _BONIFICACION)          # no están en la base de la retención del mes, pero son ingreso del mes
+        base += sum(self._ne_rete_valor_concepto(result_rules, concepto) for concepto in aparte)
         inicio = self.date_to.replace(day=1)
         for recibo in self._ne_rete_otros_confirmados(inicio, inicio + relativedelta(months=1) - timedelta(days=1)):
             if recibo._ne_rete_codigo():
                 cifras = self._ne_rete_cifras_de(recibo)
                 base, ibc, salud, pension = base + cifras[0], ibc + cifras[1], salud + cifras[2], pension + cifras[3]
-            base += sum(recibo.line_ids.filtered(lambda l: l.salary_rule_id.l10n_co_ne_dian_concept == _PRIMA).mapped('total'))
+            base += sum(recibo.line_ids.filtered(lambda l: l.salary_rule_id.l10n_co_ne_dian_concept in aparte).mapped('total'))
         return self._ne_retefuente_config().compute_retefuente(
             self.employee_id, base, ibc, ibc, self.employee_id.company_id, contract=self.contract_id, payslip=self, fecha_mes=self.date_to, force_procedure='1',
             aporte_salud=salud, aporte_pension=pension)['base_gravable']
 
+    def _ne_rete_fsp_pct(self, ibc):
+        """Porcentaje del fondo de solidaridad pensional sobre ``ibc``, con los mismos parámetros y tramos que la regla ``CO_FSP``; 0 por debajo del umbral."""
+        self.ensure_one()
+        fecha = self._ne_fecha_parametros()
+        smmlv = self._rule_parameter('l10n_co_smmlv', fecha)
+        if ibc < smmlv * self._rule_parameter('l10n_co_fsp_umbral_base', fecha):
+            return 0.0
+        pct = self._rule_parameter('l10n_co_fsp_pct_base', fecha)
+        for tramo in range(1, 6):
+            if ibc >= smmlv * self._rule_parameter('l10n_co_fsp_umbral_tier%s' % tramo, fecha):
+                pct = self._rule_parameter('l10n_co_fsp_pct_tier%s' % tramo, fecha)
+        return pct
+
+    def _ne_rete_aportes_sobre(self, ibc):
+        """``(salud, pensión con fondo de solidaridad)`` del trabajador calculados sobre ``ibc``, cuando no hay recibos de donde leer lo descontado."""
+        self.ensure_one()
+        fecha = self._ne_fecha_parametros()
+        salud = ibc * self._rule_parameter('l10n_co_pct_salud_empleado', fecha) / 100.0
+        if self._ne_no_cotiza_pension():
+            return salud, 0.0
+        return salud, ibc * (self._rule_parameter('l10n_co_pct_pension_empleado', fecha) + self._ne_rete_fsp_pct(ibc)) / 100.0
+
     def _ne_rete_promedio_del_retiro(self):
-        """``(pagos gravables, base salarial, salud, pensión)`` mensuales promedio para la bonificación por retiro. Con la novedad del promedio, el digitado (la salud y la pensión se calculan sobre él: ``None``). Si no,
+        """``(pagos gravables, base salarial, salud, pensión)`` mensuales promedio para la bonificación por retiro. Con la novedad del promedio, el digitado (la salud, la pensión y el fondo de solidaridad se calculan sobre él). Si no,
         el de los recibos confirmados de nómina, bonificación y prima del contrato en los doce meses anteriores al mes del retiro, o en los meses vinculados; sin cesantías ni el propio retiro. Con un mes sin nómina
         completa, un error que lo nombra: no se inventa un promedio."""
         self.ensure_one()
@@ -125,7 +166,8 @@ class HrPayslipRetencionAparte(models.Model):
             valor = sum(novedad.mapped('amount'))
             if valor <= 0:
                 raise UserError(_('La novedad «Retención por retiro: promedio mensual de pagos gravables» de %(empleado)s debe ser mayor que cero.', empleado=self.employee_id.name))
-            return valor, self._ne_rete_ibc(valor), None, None
+            ibc = self._ne_rete_ibc(valor)
+            return (valor, ibc, *self._ne_rete_aportes_sobre(ibc))
         primero_del_mes = self.date_to.replace(day=1)
         inicio, fin = max(primero_del_mes - relativedelta(months=12), self.contract_id.date_start), primero_del_mes - timedelta(days=1)
         pedir = _('Cargue y confirme esos recibos o digite en las entradas del recibo «Retención por retiro: promedio mensual de pagos gravables».')
@@ -197,5 +239,5 @@ class HrPayslipRetencionAparte(models.Model):
             inicio = self.date_to.replace(day=1)
             datos['mes'] = self._ne_rete_otros_confirmados(inicio, inicio + relativedelta(months=1) - timedelta(days=1)).ids
             if _BONIFICACION in conceptos:
-                datos['promedio'] = [valor if valor is None else round(valor, 2) for valor in self._ne_rete_promedio_del_retiro()]
+                datos['promedio'] = [round(valor, 2) for valor in self._ne_rete_promedio_del_retiro()]
         return datos or None
