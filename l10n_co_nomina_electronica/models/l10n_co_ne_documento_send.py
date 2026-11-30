@@ -92,7 +92,7 @@ class L10nCoNeDocumentoSend(models.AbstractModel):
                                                doc=doc.display_name,
                                                estado=dict(doc._fields['state'].selection).get(doc.state)))
                 if doc.state == 'invoice_accepted':
-                    nuevos = grupo['recibos'].filtered(lambda s: not s.l10n_co_ne_documento_id)
+                    nuevos = doc._ne_por_adoptar(grupo['recibos'])
                     if company.l10n_co_ne_segmentar_mes:
                         nuevos = nuevos & doc._ne_recibos_del_segmento()      # H-F3-04: solo los de SU segmento
                     if nuevos and not nota:
@@ -126,6 +126,13 @@ class L10nCoNeDocumentoSend(models.AbstractModel):
                 alerta('faltan_recibos', 'warning', _(
                     'Hay recibos del mes sin pagar o sin fecha de pago: %s.', ', '.join(faltan.mapped('display_name'))),
                     confirmable=True, confirma='mes_incompleto')
+            # Q-111: lo pagado en el mes que retiene un documento de otro mes no entra: se dice y se confirma.
+            Documento = self.env['l10n.co.ne.documento']
+            en_otro = []
+            for slip, documentos in Documento._ne_recibos_en_otro_documento(company, grupo['employee'], periodo):
+                en_otro.append(Documento._ne_texto_en_otro_documento(slip, documentos))
+            if en_otro:
+                alerta('recibo_en_otro_documento', 'warning', ' '.join(en_otro), confirmable=True, confirma='mes_incompleto')
             # Plazo vencido con el bloqueo de la compañía activo (D7): exige confirmar el envío extemporáneo.
             if company.l10n_co_ne_bloquear_extemporaneo:
                 plazo = self._ne_plazo_del_grupo(grupo)

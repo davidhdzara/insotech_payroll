@@ -50,6 +50,21 @@ class L10nCoNeDocumentoIntento(models.Model):
         string='Respondió «procesado anteriormente»', copy=False, readonly=True,
         help='La DIAN contestó la regla 90 a este envío. Un número que la recibió no se vuelve a usar.')
     show_button_get_status = fields.Boolean(compute='_compute_show_button_get_status')
+    recibo_ids = fields.Many2many(
+        'hr.payslip', 'l10n_co_ne_intento_recibo_rel', 'intento_id', 'payslip_id', string='Recibos del envío', copy=False, readonly=True, check_company=True,
+        help='Q-111: los recibos que llevaba el XML de este CUNE. Vacío en los envíos de un XML generado antes de la versión 19.0.1.0.4.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """Q-111: cada intento copia lo que llevaba el XML de SU CUNE (una consulta puede ser de uno anterior): lo de otro envío de ese CUNE o lo grabado al generarlo."""
+        completos = []
+        for vals in vals_list:
+            if vals.get('documento_id') and vals.get('identifier') and 'recibo_ids' not in vals:
+                recibos = self.env['l10n.co.ne.documento'].sudo().browse(vals['documento_id'])._ne_recibos_del_cune(vals['identifier'])
+                if recibos:
+                    vals = dict(vals, recibo_ids=[(6, 0, recibos.ids)])
+            completos.append(vals)
+        return super().create(completos)
 
     def _ne_recibio_regla_90(self):
         """True si la DIAN contestó la regla 90 a este envío: la marca del envío o, en uno anterior a .337, la respuesta guardada."""

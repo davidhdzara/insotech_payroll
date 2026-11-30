@@ -6,12 +6,14 @@ fallido se reenvía el mismo XML, avisando. Todo con *mock*: ninguna prueba llam
 from datetime import date
 from unittest.mock import patch
 
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests.common import TransactionCase, tagged
 
+from ..services import nomina_xml_builder
 from . import test_documento_enviar as enviar
 from .common_reembolso import linea, reembolsar
-from .common_version import confirmar_a_mano
+from .common_version import confirmar_a_mano, crear_usuario_nomina
+from .test_documento_asistente import _xml_con_datos
 from .test_documento_reembolsos import LIQUIDACION, DocumentoConLineas
 
 
@@ -161,3 +163,27 @@ class TestReembolsoPagado(DocumentoConLineas, TransactionCase):
         aviso = [a for a in doc.alertas if a['key'] == 'aceptado_composicion']
         self.assertEqual([a['level'] for a in aviso], ['warning'])
         self.assertIn(nuevo.display_name, aviso[0]['message'])
+
+    # ── Q-111 (v18 301bc5c): comparar al enviar sin permiso contable ──
+    def test_lo_agregado_para_comparar_lee_los_pagos_sin_exigir_permiso_contable(self):
+        """Con «Pagos de Contabilidad», un administrador de nómina sin permiso contable: la comparación al enviar, su aviso y la lista del resumen leen las fechas con elevación. Aquí «Contabilidad» solo responde al sistema."""
+        self.patch(nomina_xml_builder, 'build_nomina_individual_v2', _xml_con_datos)          # con totales, para que también se comparen
+        doc = self._generado(self._doc(), encolar=False)
+        self.company.l10n_co_ne_fuente_fecha_pago = 'contabilidad'
+
+        def fechas(recibo):
+            if not recibo.env.su:
+                raise AccessError('sin permiso contable')
+            return [recibo.paid_date]
+        self.patch(type(self.env['hr.payslip']), '_ne_fechas_segun_contabilidad', fechas)
+        usuario = crear_usuario_nomina(self.env, self.company, 'ne_comparar_sin_contabilidad', administrador=True)
+        with self.assertRaises(AccessError):          # premisa: por sí solo no lee los pagos
+            self.Documento.with_user(usuario).with_company(self.company)._ne_recibos_del_mes(self.company, doc.employee_id, doc.period)
+        propio = doc.with_user(usuario).with_company(self.company)
+        propio._ne_exigir_pagos_vigentes(contra_el_xml=True)
+        grupo = {'documentos': propio, 'period': doc.period, 'company': self.company, 'employee': doc.employee_id}
+        self.assertEqual(self.env['l10n.co.ne.documento.send'].with_user(usuario).with_company(self.company)._ne_recibos_que_van(grupo), doc.payslip_ids)
+        self.soap.return_value = enviar.CONEXION
+        doc._ne_enviar_uno()
+        self._nuevo_pagado(doc.payslip_ids[0])
+        self.assertEqual(propio._ne_alerta_composicion()[0], 'fallo_envio_composicion')

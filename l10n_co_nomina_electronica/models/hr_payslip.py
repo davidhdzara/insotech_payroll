@@ -1435,6 +1435,8 @@ class HrPayslip(models.Model):
             self._ne_rechazar_huella_externa()
         if 'l10n_co_ne_liq_pagados_ids' in vals:
             self._ne_rechazar_pagados_externos()
+        if 'l10n_co_ne_documento_id' in vals:          # Q-111
+            self._ne_exigir_enlace_libre(vals['l10n_co_ne_documento_id'])
         if vals.get('state') in ('draft', 'cancel'):          # P0 y R-2: se mira antes de escribir, mientras el estado es el confirmado
             confirmados = self._ne_solo_colombia().filtered(lambda r: r.state in ('validated', 'paid'))
             confirmados._ne_liq_validar_anulacion()
@@ -1462,6 +1464,40 @@ class HrPayslip(models.Model):
         return res
 
     _NE_CAMPOS_DEL_PAGO = frozenset({'state', 'paid_date', 'l10n_co_ne_fecha_pago_registrada'})
+
+    # ── Q-111: un recibo reportado no cambia de documento ni se borra ──
+    def _ne_documentos_que_lo_retienen(self):
+        """Los documentos mensuales que hoy retienen este recibo (ya viajó, o puede estar viajando, a la DIAN en ellos). Solo lectura."""
+        self.ensure_one()
+        return self.env['l10n.co.ne.documento']._ne_documentos_que_retienen(self)
+
+    def _ne_texto_documentos(self, documentos):
+        return ', '.join('«%s»' % nombre for nombre in documentos.sudo().mapped('display_name'))
+
+    def _ne_exigir_enlace_libre(self, nuevo):
+        """El enlace de un recibo que retiene la cadena de SU documento no se cambia ni se quita. Uno retenido por otra cadena (un caso ya dañado) sí puede soltarse del documento nuevo."""
+        for recibo in self.filtered(lambda r: r.l10n_co_ne_documento_id and r.l10n_co_ne_documento_id.id != nuevo):
+            retienen = recibo._ne_documentos_que_lo_retienen() & recibo.sudo().l10n_co_ne_documento_id._ne_cadena()
+            if retienen:
+                raise UserError(_(
+                    'El recibo «%(recibo)s» de %(empleado)s no puede cambiar de documento: está en %(documentos)s. Con el documento aceptado, desde el documento original, corríjalo con una nota de ajuste «Reemplazar» '
+                    '(sale sin él; «Eliminar» solo si es su único recibo y la cadena no ha dejado fuera otro recibo): queda libre cuando la DIAN acepte la nota.',
+                    recibo=recibo.display_name, empleado=recibo.employee_id.name, documentos=recibo._ne_texto_documentos(retienen)))
+
+    def _ne_exigir_que_ningun_documento_lo_retenga(self, que):
+        detalle = []
+        for recibo in self._ne_solo_colombia():
+            documentos = recibo._ne_documentos_que_lo_retienen()
+            if documentos:
+                detalle.append(_('«%(recibo)s» de %(empleado)s está en %(documentos)s', recibo=recibo.display_name, empleado=recibo.employee_id.name, documentos=recibo._ne_texto_documentos(documentos)))
+        if detalle:
+            raise UserError(_(
+                '%(que)s: %(detalle)s. Un recibo que ya viajó o puede estar viajando a la DIAN se conserva; queda libre cuando la DIAN acepte una nota de ajuste que ya no lo lleve, o rechace el envío.',
+                que=que, detalle='; '.join(detalle)))
+
+    @api.ondelete(at_uninstall=False)
+    def _ne_no_eliminar_lo_reportado(self):
+        self._ne_exigir_que_ningun_documento_lo_retenga(_('No se puede eliminar'))
 
     def _ne_pagos_vigentes(self):
         """Fechas de pago con las que este recibo puede ir en un XML: confirmado o pagado y con fecha según la fuente de la compañía. Vacío si no."""
