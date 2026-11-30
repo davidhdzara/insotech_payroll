@@ -125,6 +125,21 @@ class TestPrimaTramos(TestRetefuenteMes):
         self._mes(contrato, 5)
         self._comprobar(self._de_prima(contrato), ((_BAJO + self._aux()) * 90 + _ALTO * 90) / 180)
 
+    def test_un_ajuste_manual_del_sueldo_no_es_un_cambio_de_sueldo(self):
+        contrato = self._trabajador(_ALTO)
+        self._mes(contrato, 1)
+        febrero = self._recibo(contrato, date(2026, 2, 1), date(2026, 2, 28))
+        regla = self.general.rule_ids.filtered(lambda r: r.code == 'CO_BASICO')
+        self.env['l10n.co.payslip.ajuste'].create({'slip_id': febrero.id, 'salary_rule_id': regla.id, 'quantity': 1.0, 'rate': 100.0, 'amount': _BAJO})          # el total digitado como importe
+        febrero.compute_sheet()
+        self._hecho(febrero)
+        self.assertAlmostEqual(self._total(febrero, 'CO_BASICO'), _BAJO, delta=1.0, msg='Premisa: el ajuste quedó en la línea')
+        for mes in (3, 4, 5):
+            self._mes(contrato, mes)
+        prima = self._de_prima(contrato)
+        self._comprobar(prima, _ALTO)
+        self.assertIsNone(prima._ne_prima_tramos_huella())
+
     # ── huella y provisión ──
     def test_una_nomina_confirmada_despues_con_otro_sueldo_exige_recalcular(self):
         contrato = self._trabajador(_ALTO)
