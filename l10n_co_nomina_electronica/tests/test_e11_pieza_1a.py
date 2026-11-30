@@ -26,7 +26,7 @@ _DESGLOSE_ANTES = {
     'salud': ('CO_SALUD_EMP', 'CO_PRIMA_SALUD', 'CO_LIQ_SALUD', 'CO_BON_SALUD'),
     'pension': ('CO_PENSION_EMP', 'CO_PRIMA_PENSION', 'CO_LIQ_PENSION', 'CO_BON_PENSION'),
     'fsp': ('CO_FSP',),
-    'retencion': ('CO_RETEFUENTE', 'CO_PRIMA_RETE', 'CO_LIQ_RETE', 'CO_BON_RETE'),
+    'retencion': ('CO_RETEFUENTE', 'CO_PRIMA_RETE', 'CO_LIQ_RETE', 'CO_BON_RETE', 'CO_RETIRO_RETE'),          # Q-127: la retención sobre los pagos de retiro también es retención
 }
 _CONCEPTO_DE_COLUMNA = {'salud': 'Salud', 'pension': 'FondoPension', 'fsp': 'FondoSP', 'retencion': 'RetencionFuente'}
 _TERCERO_ANTES = {

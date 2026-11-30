@@ -218,3 +218,4 @@ from . import test_recibo_reportado       # Q-111
 from . import test_novedad_ausencia       # Q-112
 from . import test_prima_variable          # CC-12
 from . import test_correo_colilla          # Q-72
+from . import test_retencion_prima_retiro   # Q-127 y Q-125

@@ -475,14 +475,41 @@ Esquema <strong>PROVISIONAL</strong> «mientras el Ministerio de Salud y Protecc
         <field name="country_id" ref="base.co"/>
         <field name="description" type="html"><p>Diccionario con tres listas de códigos, las tres obligatorias: <code>categorias</code> (categorías de reglas salariales cuyos valores forman la base, con sus
 subcategorías), <code>reglas_excluidas</code> (reglas de esas categorías que no entran) y <code>reglas_adicionales_liquidacion</code> (reglas de otra categoría que entran solo en la liquidación).</p>
-<p>Los pagos de la relación laboral están gravados salvo exención expresa (E.T. art. 206, inciso 1): por eso entra <code>DEV_NOSAL</code>, incluidos los conceptos que cree la empresa. El auxilio de
-transporte, alimentación, viáticos no salariales, dotación, teletrabajo y la bonificación por retiro y la indemnización de la nómina quedan excluidos porque su tratamiento propio NO está verificado.
-Las cesantías y sus intereses se mantienen en la liquidación mientras no se verifique si llevan retención propia. La prima se retiene aparte.</p>
+<p>Los pagos de la relación laboral están gravados salvo exención expresa (E.T. art. 206, inciso 1): por eso entra <code>DEV_NOSAL</code>, incluidos los conceptos que cree la empresa y el auxilio de
+alimentación (E.T. arts. 206 y 387-1). El auxilio de transporte, viáticos no salariales, dotación y teletrabajo quedan excluidos porque su tratamiento propio NO está verificado. La indemnización y la
+bonificación por retiro no entran a la base del mes: se retienen aparte (E.T. arts. 206 num. 10 y 401-3; DUR 1625/2016 art. 1.2.4.1.8). Las cesantías y sus intereses no llevan retención en la liquidación
+(DUR 1625/2016 art. 1.2.4.1.11). La prima se retiene aparte (E.T. art. 385).</p>
 <p>Un cambio se registra como un valor nuevo con su fecha de vigencia; no edite uno anterior.</p></field>
     </record>
     <record id="rule_parameter_retefuente_base_mes_2023" model="hr.rule.parameter.value">
-        <field name="parameter_value">{'categorias': ['DEV_SAL', 'VAC', 'INC', 'DEV_NOSAL'], 'reglas_excluidas': ['CO_AUX_TRANS', 'CO_AUX_ALIM', 'CO_VIATICOS_NOSAL', 'CO_DOTACION', 'CO_TELETRABAJO', 'CO_BONIF_RET', 'CO_INDEMNIZ'], 'reglas_adicionales_liquidacion': ['CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES']}</field>
+        <field name="parameter_value">{'categorias': ['DEV_SAL', 'VAC', 'INC', 'DEV_NOSAL'], 'reglas_excluidas': ['CO_AUX_TRANS', 'CO_VIATICOS_NOSAL', 'CO_DOTACION', 'CO_TELETRABAJO', 'CO_BONIF_RET', 'CO_INDEMNIZ', 'CO_LIQ_INDEMNIZACION'], 'reglas_adicionales_liquidacion': []}</field>
         <field name="rule_parameter_id" ref="rule_parameter_retefuente_base_mes"/>
+        <field name="date_from" eval="datetime(2023, 1, 1).date()"/>
+    </record>
+
+    <record id="rule_parameter_retefuente_indemnizacion_pct" model="hr.rule.parameter">
+        <field name="name">Colombia: % de Retención sobre la Indemnización por Retiro</field>
+        <field name="code">l10n_co_retefuente_indemnizacion_pct</field>
+        <field name="country_id" ref="base.co"/>
+        <field name="description" type="html"><p>Tarifa sobre la indemnización por retiro, ya restada la renta exenta, cuando el ingreso del mes del retiro supera el umbral en UVT (E.T. art. 401-3). Escriba el porcentaje (20 = 20 %).</p>
+<p>Un cambio se registra como un valor nuevo con su fecha de vigencia; no edite uno anterior.</p></field>
+    </record>
+    <record id="rule_parameter_retefuente_indemnizacion_pct_2023" model="hr.rule.parameter.value">
+        <field name="parameter_value">20</field>
+        <field name="rule_parameter_id" ref="rule_parameter_retefuente_indemnizacion_pct"/>
+        <field name="date_from" eval="datetime(2023, 1, 1).date()"/>
+    </record>
+
+    <record id="rule_parameter_retefuente_indemnizacion_umbral" model="hr.rule.parameter">
+        <field name="name">Colombia: Umbral en UVT para Retener sobre la Indemnización</field>
+        <field name="code">l10n_co_retefuente_indemnizacion_umbral_uvt</field>
+        <field name="country_id" ref="base.co"/>
+        <field name="description" type="html"><p>Se retiene sobre la indemnización por retiro solo si el ingreso del mes del retiro, depurado y sin la indemnización, supera este número de UVT (E.T. art. 401-3; DIAN 30573 de 2015).</p>
+<p>Un cambio se registra como un valor nuevo con su fecha de vigencia; no edite uno anterior.</p></field>
+    </record>
+    <record id="rule_parameter_retefuente_indemnizacion_umbral_2023" model="hr.rule.parameter.value">
+        <field name="parameter_value">204</field>
+        <field name="rule_parameter_id" ref="rule_parameter_retefuente_indemnizacion_umbral"/>
         <field name="date_from" eval="datetime(2023, 1, 1).date()"/>
     </record>
 

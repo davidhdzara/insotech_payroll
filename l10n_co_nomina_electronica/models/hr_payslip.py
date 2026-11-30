@@ -1258,7 +1258,7 @@ class HrPayslip(models.Model):
         related='struct_id.l10n_co_ne_conceptos_de_pago', string='La estructura usa «Conceptos de pago»', readonly=True)
     l10n_co_ne_oculta_pagina_novedades = fields.Boolean(compute='_compute_ne_oculta_pagina_novedades', string='Oculta las pestañas nativas de días y novedades')
 
-    @api.depends('struct_id', 'struct_id.l10n_co_ne_conceptos_de_pago')
+    @api.depends('struct_id', 'struct_id.l10n_co_ne_conceptos_de_pago', 'input_line_ids', 'input_line_ids.input_type_id')
     def _compute_ne_oculta_pagina_novedades(self):
         """«Conceptos de pago» reemplaza las pestañas nativas de días trabajados y de novedades, salvo en prima y liquidación: allí hay novedades cuyo código no es el de ninguna regla
         (CO_LIQ_INDEMNIZ, CO_VAC, CO_LIC_REM) y «Conceptos de pago» no las puede agregar."""
@@ -1266,7 +1266,9 @@ class HrPayslip(models.Model):
         for xmlid in ('hr_payroll_structure_co_prima', 'hr_payroll_structure_co_liquidacion'):
             conservan |= self.env.ref('l10n_co_nomina_electronica.%s' % xmlid, raise_if_not_found=False) or conservan
         for slip in self:
-            slip.l10n_co_ne_oculta_pagina_novedades = slip.l10n_co_ne_usa_conceptos and slip.struct_id not in conservan
+            # Q-127: con una bonificación por retiro, la pestaña nativa queda para digitar la novedad del promedio mensual (no es el código de ningún concepto).
+            slip.l10n_co_ne_oculta_pagina_novedades = (slip.l10n_co_ne_usa_conceptos and slip.struct_id not in conservan
+                                                       and not slip.input_line_ids.filtered(lambda i: i.code == 'CO_BONIF_RET'))
     # E11 pieza 4a (.294, doc 74 §3): «Cálculo del salario» por secciones, de SOLO LECTURA (soporte de auditoría); se regenera junto a los conceptos.
     l10n_co_calculo_ids = fields.One2many(
         'l10n.co.payslip.calculo', 'slip_id', string='Cálculo del salario', copy=False,
@@ -1773,6 +1775,7 @@ class HrPayslip(models.Model):
             ausencias=[(a.id, a.request_date_from, a.request_date_to, a.holiday_status_id.id) for a in ausencias],
             mes=recibo._ne_rete_huella(),
             promedio=recibo._ne_promedio_huella(),
+            aparte=recibo._ne_rete_aparte_huella(),
             riesgo=bool(recibo.version_id) and recibo.version_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
@@ -1810,6 +1813,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_tramos_cubiertos()   # H-F1-10: ningun recibo incluye un cambio de la ficha y ningun tramo del periodo queda sin recibo
         colombia._ne_validar_cuenta_neto()
         colombia._ne_validar_cuentas_reintegro()
+        colombia._ne_validar_cuentas_retencion_aparte()          # Q-127
         colombia._ne_validar_pacto_no_salarial()
         colombia.filtered(lambda r: r.state == 'draft')._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
@@ -1821,6 +1825,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_hoja_al_dia()        # C-24: despues de las anteriores y antes de crear el asiento o cambiar el estado
         colombia._ne_validar_dias_de_prestaciones()        # Q-19: prima o vacaciones compensadas en pesos exigen sus dias
         colombia._ne_validar_retencion_conjunto()  # R-2: lo que sumó cada retención del mes va confirmado o en la operación
+        colombia._ne_validar_prima_a_la_vez()      # Q-127: la retencion de la prima suma la del semestre
         colombia._ne_validar_retencion_incompleta()
         colombia._ne_validar_neto_no_negativo()
         colombia._ne_validar_retencion_reembolso()
@@ -3326,22 +3331,32 @@ class HrPayslip(models.Model):
                     if original.date_to >= max(liq.date_to.replace(day=1), inicio):
                         self._ne_liq_bloquear(recibo, liq)
     def _ne_liq_validar_nomina_posterior(self):
-        """El sentido inverso (P0): con una liquidación confirmada, una nómina general del mismo contrato no se calcula ni se confirma si paga días del mes del retiro hasta la fecha de retiro: ya los pagó
-        la liquidación o un recibo que ella restó."""
+        """El sentido inverso (P0 y Q-122): con una liquidación confirmada y no reembolsada del mismo contrato no se calcula ni se confirma (1) ningún recibo, de cualquier estructura, que empiece después del retiro;
+        (2) una nómina general que toque el mes del retiro: ya pagó esos días la liquidación o un recibo que ella restó; (3) una prima cuyo periodo contenga el retiro: la liquidación ya pagó la del semestre. Otro
+        recibo que empieza antes del retiro (una bonificación o comisiones causadas antes y pagadas después) pasa. Sin reembolsos ni recibos de ajuste."""
         general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
-        for recibo in self.filtered(lambda r: r.struct_id == general and r.version_id and r.date_to and not r.credit_note and not r.l10n_co_ne_is_adjustment):
+        prima = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_prima')
+        for recibo in self.filtered(lambda r: r.version_id and r.date_from and r.date_to and not r.credit_note and not r.l10n_co_ne_is_adjustment):
             inicio = recibo.version_id.sudo().contract_date_start
             if not inicio:
                 continue
-            for liq in self._ne_liq_confirmadas([('employee_id', '=', recibo.employee_id.id), ('version_id.contract_date_start', '=', inicio), ('company_id', '=', recibo.company_id.id),
-                                                 ('date_to', '>=', recibo.date_from)]):
-                desde = max(liq.date_to.replace(day=1), inicio)
-                if recibo.date_to >= desde:
-                    raise UserError(_(
-                        'No se puede calcular ni confirmar «%(recibo)s» de %(empleado)s: la liquidación %(liquidacion)s, ya confirmada, cerró los días del %(desde)s al %(hasta)s de ese contrato (los pagó '
-                        'ella o los recibos que restó) y se pagarían dos veces. Primero la liquidación: saque este recibo (o al empleado, si es un lote) o, si hay que corregir, cancele la liquidación '
-                        '(o reembólsela y confirme ese reembolso).',
-                        recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name, liquidacion=liq._ne_liq_nombres(), desde=desde, hasta=liq.date_to))
+            confirmadas = self._ne_liq_confirmadas([('employee_id', '=', recibo.employee_id.id), ('version_id.contract_date_start', '=', inicio), ('company_id', '=', recibo.company_id.id), ('id', 'not in', recibo.ids)])
+            for liq in confirmadas.sorted(lambda l: (l.date_to, l.id)):
+                retiro = liq.date_to
+                desde = max(retiro.replace(day=1), inicio)
+                if recibo.date_from > retiro:
+                    motivo = _('la liquidación %(liquidacion)s, ya confirmada, retiró ese contrato el %(retiro)s y este recibo empieza después.', liquidacion=liq._ne_liq_nombres(), retiro=retiro)
+                elif recibo.struct_id == general and recibo.date_to >= desde:
+                    motivo = _('la liquidación %(liquidacion)s, ya confirmada, cerró los días del %(desde)s al %(hasta)s de ese contrato (los pagó ella o los recibos que restó) y se pagarían dos veces.',
+                               liquidacion=liq._ne_liq_nombres(), desde=desde, hasta=retiro)
+                elif recibo.struct_id == prima and recibo.date_to >= retiro:
+                    motivo = _('la liquidación %(liquidacion)s, ya confirmada, pagó la prima del semestre hasta el retiro del %(retiro)s y se pagaría dos veces.', liquidacion=liq._ne_liq_nombres(), retiro=retiro)
+                else:
+                    continue
+                raise UserError(_(
+                    'No se puede calcular ni confirmar «%(recibo)s» de %(empleado)s: %(motivo)s Cancele este recibo. Si la liquidación fue un error, cancélela (si figura pagada, quite primero el pago con «Sin pagar») o '
+                    'reembólsela (y confirme ese reembolso); si la persona reingresó, cree un contrato nuevo; si es un lote, saque este recibo y registre la salida (fecha final del contrato).',
+                    recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name, motivo=motivo))
 
 
     def _ne_liq_nombres(self):

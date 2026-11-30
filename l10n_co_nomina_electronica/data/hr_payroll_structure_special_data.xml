@@ -199,21 +199,10 @@ result = bool(_rete_cfg) and result_rules.get('CO_PRIMA_VALOR') and result_rules
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
-# Calculo de retencion en la fuente sobre la prima
-# Usa el metodo compute_retefuente() del modelo l10n.co.retefuente.uvt
-_rete_cfg = payslip._ne_retefuente_config()  # UserError si falta la del año (.167)
-
-_valor_prima = result_rules['CO_PRIMA_VALOR']['total']
-# .164 (CST Art. 307; ET arts. 55-56): la prima no lleva aportes de salud ni pension del
-# empleado, y los aportes obligatorios solo son ingreso no constitutivo cuando se pagan
-# efectivamente -> IBC 0: la base de retencion no resta aportes que no existieron.
-# R-2: la prima se retiene aparte, con el procedimiento y el porcentaje fijo del CONTRATO (v19: la version del recibo), sin aportes voluntarios
-_rete_result = _rete_cfg.compute_retefuente(
-    employee, _valor_prima, 0.0, 0.0, employee.company_id,
-    contract=version, payslip=payslip, fecha_mes=payslip.date_to, sin_aportes_voluntarios=True,
-)
-_valor = _rete_result.get('retencion_pesos', 0)
-result = -abs(_valor) if _valor &gt; 0 else 0
+# Q-127 (E.T. art. 385): retencion sobre la prima del semestre (recibos confirmados mas este) menos lo ya retenido. Con el procedimiento y el porcentaje fijo del contrato, sin aportes (la prima no cotiza,
+# CST art. 307) ni aportes voluntarios. Toda la logica: hr.payslip._ne_rete_prima.
+_valor = payslip._ne_rete_prima(result_rules)
+result = -_valor if _valor &gt; 0 else 0
             </field>
             <field name="appears_on_payslip" eval="True"/>
             <field name="l10n_co_ne_dian_concept">RetencionFuente</field>
@@ -1001,6 +990,58 @@ result_rate = payslip._rule_parameter('l10n_co_pct_pension_empleado', payslip.da
         </record>
 
         <!-- ==================== CO_LIQ_RETE ==================== -->
+        <record id="hr_salary_rule_co_liq_prima_rete" model="hr.salary.rule">
+            <field name="name">Retención en la Fuente sobre Prima</field>
+            <field name="code">CO_PRIMA_RETE</field>
+            <field name="l10n_co_ne_ajustable" eval="False"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="sequence">108</field>
+            <field name="category_id" ref="hr_salary_rule_category_deducciones"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_liquidacion"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">
+# Q-127: la prima de este recibo se retiene aparte, sobre la del semestre (E.T. art. 385)
+result = payslip._ne_rete_valor_concepto(result_rules, 'Primas') &gt; 0
+            </field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+_valor = payslip._ne_rete_prima(result_rules)
+result = -_valor if _valor &gt; 0 else 0
+            </field>
+            <field name="appears_on_payslip" eval="True"/>
+            <field name="l10n_co_ne_dian_concept">RetencionFuente</field>
+            <field name="note">Retención sobre la prima del semestre (recibos confirmados más este) menos lo ya retenido. No suma a la retención del mes.</field>
+        </record>
+
+        <record id="hr_salary_rule_co_liq_retiro_rete" model="hr.salary.rule">
+            <field name="name">Retención en la Fuente sobre Pagos de Retiro</field>
+            <field name="code">CO_RETIRO_RETE</field>
+            <field name="l10n_co_ne_ajustable" eval="False"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="sequence">109</field>
+            <field name="category_id" ref="hr_salary_rule_category_deducciones"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_liquidacion"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">
+# Q-127: indemnizacion y bonificacion por retiro (E.T. art. 401-3; DUR 1625/2016 art. 1.2.4.1.8)
+result = payslip._ne_rete_hay_retiro(result_rules)
+            </field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+_valor = payslip._ne_rete_retiro(result_rules)
+result = -_valor if _valor &gt; 0 else 0
+            </field>
+            <field name="appears_on_payslip" eval="True"/>
+            <field name="l10n_co_ne_dian_concept">RetencionFuente</field>
+            <field name="note">Indemnización: solo si el ingreso del mes del retiro supera el umbral en UVT. Bonificación: tarifa efectiva sobre el promedio. No suma a la retención del mes.</field>
+        </record>
+
         <record id="hr_salary_rule_co_liq_rete" model="hr.salary.rule">
             <field name="name">Retencion en la Fuente Liquidacion</field>
             <field name="code">CO_LIQ_RETE</field>
