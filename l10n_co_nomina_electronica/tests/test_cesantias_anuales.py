@@ -324,7 +324,7 @@ class TestCesantiasAnuales(TestRetefuenteMes):
 
     def test_el_campo_del_empleado_solo_admite_fondos_de_cesantias(self):
         self.assertEqual(self.env['hr.employee']._fields['l10n_co_fondo_cesantias_id'].domain, [('l10n_co_entity_type', '=', 'cesantias')])
-        self.assertEqual(sorted(self.anual.input_line_type_ids.mapped('code')), sorted((_NOVEDAD,) + _EXTERNAS))
+        self.assertEqual(sorted(self.anual.input_line_type_ids.mapped('code')), sorted((_NOVEDAD, 'CO_INT_CES_PAG_EXT') + _EXTERNAS))          # .368: intereses pagados fuera del sistema
         self.assertIn(_NOVEDAD, self.liquidacion.input_line_type_ids.mapped('code'))
 
     # ── la novedad de la nómina general se detiene ──

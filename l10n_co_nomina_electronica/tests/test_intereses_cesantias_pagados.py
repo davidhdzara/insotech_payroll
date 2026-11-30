@@ -9,6 +9,7 @@ from datetime import date
 from odoo.exceptions import UserError
 from odoo.tests.common import tagged
 
+from ..services import documento_merge
 from . import test_cesantias_anuales
 
 _PAGO, _ANTERIORES, _EXTERNO = 'CO_INT_CES', 'CO_INT_CES_ANT', 'CO_INT_CES_PAG_EXT'
@@ -98,6 +99,47 @@ class TestInteresesCesantiasPagados(test_cesantias_anuales.TestCesantiasAnuales)
         self.assertEqual(anual._ne_cesantias_huella()[len(sin_pago):], [40000.0], 'Lo pagado entra en la huella, aparte de lo provisionado')
         self.assertNotEqual(anual._ne_huella_calculo(), antes)
 
+    # ── el documento electrónico del mes ──
+    def _cesantias_del_mes(self, *recibos):
+        return documento_merge.fusionar_devengados([{'devengados': r._map_salary_rules_to_xml()[0]} for r in recibos])['Cesantias']
+
+    def test_el_anual_sin_saldo_se_fusiona_con_la_nomina_que_pago_los_intereses(self):
+        contrato = self._trabajador()
+        meses = self._anio(contrato, 40000.0)
+        anual = self._cesantias(contrato)
+        solo = anual._map_salary_rules_to_xml()[0]['Cesantias']
+        self.assertEqual((solo['Porcentaje'], solo['PagoIntereses']), ('0.00', '0.00'))
+        for recibos in ((meses[11], anual), (anual, meses[11])):
+            nodo = self._cesantias_del_mes(*recibos)
+            self.assertEqual((nodo['Porcentaje'], nodo['PagoIntereses']), ('12.00', '40000.00'))
+            self.assertEqual(nodo['Pago'], solo['Pago'])
+
+    def test_la_liquidacion_sin_saldo_se_fusiona_con_la_nomina_que_pago_los_intereses(self):
+        contrato = self._trabajador(date_start=date(2026, 1, 1))
+        meses = [self._nomina(contrato, mes, _PAGO, 40000.0) for mes in range(1, 7)]
+        liquidacion = self._liquidacion(contrato)
+        self.assertEqual(self._total(liquidacion, 'CO_LIQ_INT_CES'), 0.0)
+        nodo = self._cesantias_del_mes(meses[5], liquidacion)
+        self.assertEqual((nodo['Porcentaje'], nodo['PagoIntereses']), ('12.00', '40000.00'))
+
+    def test_en_un_retiro_a_mitad_de_mes_se_resta_lo_pagado_en_la_nomina_de_ese_mes(self):
+        contrato = self._trabajador(date_start=date(2026, 1, 1))
+        self._nomina(contrato, 6, _PAGO, 40000.0)
+        liquidacion = self._recibo(contrato, date(2026, 1, 1), date(2026, 6, 15), estructura=self.liquidacion, calculado=False)
+        self.assertEqual(liquidacion._ne_intereses_pagados(), 40000.0)
+
+    def test_el_pago_de_anios_anteriores_necesita_su_cuenta(self):
+        contrato = self._trabajador()
+        recibo = self._nomina(contrato, 1, _ANTERIORES, 300000.0, hecho=False)
+        recibo._ne_validar_cuenta_intereses_pagados()          # la estructura no contabiliza
+        cuentas = self._cuentas()[0]
+        reglas = {r.code: r for r in self.general.rule_ids}
+        reglas['CO_PROV_INT_CES'].write({'account_debit': cuentas['gasto'].id, 'account_credit': cuentas['prov_int'].id})
+        with self.assertRaisesRegex(UserError, 'Cuenta de débito'):
+            recibo.action_payslip_done()
+        reglas[_ANTERIORES].account_debit = cuentas['prov_int']
+        recibo._ne_validar_cuenta_intereses_pagados()
+
     # ── liquidación ──
     def test_la_liquidacion_paga_el_saldo(self):
         contrato = self._trabajador(date_start=date(2026, 1, 1))
@@ -107,6 +149,7 @@ class TestInteresesCesantiasPagados(test_cesantias_anuales.TestCesantiasAnuales)
         self.assertAlmostEqual(self._total(liquidacion, 'CO_LIQ_INT_CES'), 40000.0, delta=1.0)
         self.assertEqual(liquidacion.line_ids.filtered(lambda l: l.code == 'CO_LIQ_INT_CES').quantity, 180.0)
         self.assertIn('ya pagados en el año', self._aviso(liquidacion))
+        liquidacion.unlink()          # un borrador anterior del mes detendría el cálculo del siguiente
         con_externo = self._liquidacion(contrato, novedades=[(_EXTERNO, 40000.0)])
         self.assertAlmostEqual(self._total(con_externo, 'CO_LIQ_INT_CES'), 0.0, delta=0.01)
 

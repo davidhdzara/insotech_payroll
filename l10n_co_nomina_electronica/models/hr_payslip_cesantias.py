@@ -26,6 +26,7 @@ _CON_CUENTA_DE_DEBITO = ('CO_CES_INT',)
 # Intereses de cesantías del año que ya se pagaron: la regla de la nómina (los de años anteriores van en CO_INT_CES_ANT, que no se resta) y la novedad de lo pagado fuera de Odoo.
 _INTERESES_PAGADOS = 'CO_INT_CES'
 _INTERESES_PAGADOS_EXTERNOS = 'CO_INT_CES_PAG_EXT'
+_INTERESES_ANTERIORES = 'CO_INT_CES_ANT'
 # Reglas que liquidan los intereses -> la regla de las cesantías sobre las que se calculan.
 _REGLAS_DE_INTERESES = {'CO_CES_INT': 'CO_CES_VALOR', 'CO_LIQ_INT_CES': 'CO_LIQ_CESANTIAS'}
 
@@ -170,13 +171,15 @@ class HrPayslipCesantias(models.Model):
         return {'salario': salario, 'auxilio': auxilio, 'promedio': promedio, 'base': salario + auxilio + promedio, 'variable': variable}
 
     # ── lo ya causado en el año ──
-    def _ne_recibos_confirmados_del_anio(self):
-        """Los demás recibos confirmados del contrato en el año de las cesantías (hasta su fin), reembolsos incluidos."""
+    def _ne_recibos_confirmados_del_anio(self, por_inicio=False):
+        """Los demás recibos confirmados del contrato en el año de las cesantías (hasta su fin), reembolsos incluidos. ``por_inicio``: también el que empezó antes del fin y termina después (la nómina del mes
+        de un retiro a mitad de mes)."""
         self.ensure_one()
         fin = self._ne_fin_de_cesantias()
+        hasta = [('date_from', '<=', fin), ('date_to', '<=', date(fin.year, 12, 31))] if por_inicio else [('date_to', '<=', fin)]
         return self.sudo().search([
             ('contract_id', '=', self.contract_id.id), ('company_id', '=', self.company_id.id), ('state', 'in', _CONFIRMADOS),
-            ('date_to', '>=', date(fin.year, 1, 1)), ('date_to', '<=', fin), ('id', 'not in', self.ids)])
+            ('date_to', '>=', date(fin.year, 1, 1)), ('id', 'not in', self.ids)] + hasta)
 
     def _ne_cesantias_provisionadas(self, codigo):
         """Lo que las nóminas confirmadas del año causaron por la regla de provisión ``codigo`` (los reembolsos restan)."""
@@ -187,7 +190,7 @@ class HrPayslipCesantias(models.Model):
     def _ne_intereses_pagados_en_nominas(self):
         """``[(recibo, valor)]`` de los intereses de cesantías del año pagados en los recibos confirmados (los reembolsos restan)."""
         self.ensure_one()
-        pagos = [(r, sum(r.line_ids.filtered(lambda l: l.code == _INTERESES_PAGADOS).mapped('total'))) for r in self._ne_recibos_confirmados_del_anio().sorted(lambda r: (r.date_to, r.id))]
+        pagos = [(r, sum(r.line_ids.filtered(lambda l: l.code == _INTERESES_PAGADOS).mapped('total'))) for r in self._ne_recibos_confirmados_del_anio(por_inicio=True).sorted(lambda r: (r.date_to, r.id))]
         return [(recibo, valor) for recibo, valor in pagos if not self.company_id.currency_id.is_zero(valor)]
 
     def _ne_intereses_pagados_externos(self):
@@ -244,11 +247,17 @@ class HrPayslipCesantias(models.Model):
 
     def _ne_validar_cuenta_intereses_pagados(self):
         """El pago de intereses del año en la nómina descarga la provisión: si la estructura contabiliza y la provisión tiene cuenta de crédito, la regla del pago debita esa misma cuenta y no tiene cuenta de crédito
-        (con el gasto quedaría dos veces y la provisión sin saldar)."""
+        (con el gasto quedaría dos veces y la provisión sin saldar). El de años anteriores necesita su cuenta de débito: sin ella el asiento se cuadraría en silencio contra la cuenta por defecto del diario."""
         for recibo in self._ne_solo_colombia():
+            reglas = recibo.struct_id.rule_ids.with_company(recibo.company_id)
+            anteriores = reglas.filtered(lambda r: r.code == _INTERESES_ANTERIORES)
+            if (recibo.line_ids.filtered(lambda l: l.code == _INTERESES_ANTERIORES and not float_is_zero(l.total, precision_digits=2))
+                    and reglas.filtered(lambda r: r.account_debit or r.account_credit) and not anteriores.account_debit):
+                raise UserError(_(
+                    'No se puede contabilizar %(recibo)s de %(empleado)s: ponga la «Cuenta de débito» de la regla «%(regla)s» (el pasivo de intereses de cesantías que se está pagando) en Nómina > Configuración > '
+                    'Nómina Colombia > Cuentas Contables.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name, regla=anteriores.name))
             if not recibo.line_ids.filtered(lambda l: l.code == _INTERESES_PAGADOS and not float_is_zero(l.total, precision_digits=2)):
                 continue
-            reglas = recibo.struct_id.rule_ids.with_company(recibo.company_id)
             regla = reglas.filtered(lambda r: r.code == _INTERESES_PAGADOS)
             provision = reglas.filtered(lambda r: r.code == 'CO_PROV_INT_CES')
             if provision.account_credit and not (regla.account_debit == provision.account_credit and not regla.account_credit):
