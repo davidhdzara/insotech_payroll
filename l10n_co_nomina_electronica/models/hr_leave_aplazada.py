@@ -4,10 +4,13 @@
 
 El módulo lee las ausencias por sus fechas: al pasar sus entradas de trabajo al mes siguiente, la incapacidad y la maternidad no descuentan ni pagan, y la nómina electrónica y la PILA no las llevan. El nativo
 (``hr_payroll_holidays``) marca la ausencia como reportada por tres caminos (la acción «Reportar al siguiente periodo», marcarla y cerrar su actividad) y todos escriben ``payslip_state``: se detienen ahí. Rechazarla
-o anularla sigue permitido."""
+o anularla sigue permitido.
+
+Mientras nadie actúe, Odoo 19 solo marca los borradores que cruzan sus fechas y los demás periodos se calculan: esos recibos (y su lote, que los cuenta) llevan un aviso que no detiene nada."""
 
 from odoo import _, models
 from odoo.exceptions import UserError
+from odoo.tools.misc import format_date
 
 
 class HrLeave(models.Model):
@@ -34,3 +37,23 @@ class HrLeave(models.Model):
     def action_report_to_next_month(self):
         self._ne_aplazadas_de_colombia()._ne_detener_aplazamiento()          # antes de tocar las entradas de trabajo
         return super().action_report_to_next_month()
+
+
+class HrPayslipAplazadas(models.Model):
+    _inherit = 'hr.payslip'
+
+    def _get_warnings_by_slip(self):
+        """Q-124: aviso en los recibos colombianos en borrador de quien tiene ausencias «por aplazar» de otras fechas (las que cruzan el recibo ya las marca el nativo como error)."""
+        avisos = super()._get_warnings_by_slip()
+        for recibo in self._ne_solo_colombia().filtered(lambda r: r.state == 'draft' and r.date_from and r.date_to):
+            pendientes = recibo.sudo().employee_id.leave_ids._ne_aplazadas_de_colombia().filtered(
+                lambda a: a.request_date_to < recibo.date_from or a.request_date_from > recibo.date_to).sorted('request_date_from')
+            if not pendientes:
+                continue
+            fechas = ', '.join(_('del %(desde)s al %(hasta)s', desde=format_date(self.env, a.request_date_from), hasta=format_date(self.env, a.request_date_to)) for a in pendientes)
+            avisos[recibo].append({
+                'message': _('%(empleado)s tiene ausencias por aplazar %(fechas)s: este recibo no las paga ni las descuenta. Rechace la ausencia, cancele el recibo de ese periodo, regístrela y apruébela de nuevo, y '
+                             'haga un recibo nuevo.', empleado=recibo.employee_id.name, fechas=fechas),
+                'level': 'warning',
+            })
+        return avisos

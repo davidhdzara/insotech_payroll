@@ -2,10 +2,12 @@
 # Part of InSoTech. See LICENSE file for full copyright and licensing details.
 """Q-124 (porte a v19): en compañía colombiana la ausencia «por aplazar» no se reporta al mes siguiente por ninguno de los caminos nativos; rechazarla sigue permitido."""
 
+from datetime import date
 from unittest.mock import patch
 
 from odoo.exceptions import UserError
 from odoo.tests.common import tagged
+from odoo.tools.misc import format_date
 
 from . import test_novedad_ausencia, test_retefuente_mes
 
@@ -46,6 +48,29 @@ class TestAusenciaAplazada(test_retefuente_mes.MontajeRetencionMes):
                 for texto in (_MENSAJE, ausencia.employee_id.name, 'recibo nuevo'):
                     self.assertIn(texto, error.exception.args[0])
         self.assertEqual((ausencia.payslip_state, self._entradas(ausencia)), ('blocked', antes))
+
+    def _avisos(self, recibo):
+        recibo.invalidate_recordset(['issues', 'warning_count', 'error_count'])
+        return [aviso['message'] for aviso in (recibo.issues or {}).values() if 'por aplazar' in aviso['message'] and aviso['level'] == 'warning']
+
+    def test_otro_periodo_avisa_en_el_recibo_y_en_el_lote_hasta_que_se_rechaza(self):
+        ausencia = self._aplazada()
+        octubre = self._recibo(ausencia.employee_id.version_id, date(2026, 10, 1), date(2026, 10, 31), calculado=False)
+        aviso = self._avisos(octubre)
+        self.assertEqual(len(aviso), 1)
+        for texto in (ausencia.employee_id.name, format_date(self.env, ausencia.request_date_from), 'recibo nuevo'):
+            self.assertIn(texto, aviso[0])
+        lote = self.env['hr.payslip.run'].create({'name': 'Lote Q-124', 'company_id': octubre.company_id.id, 'date_start': date(2026, 10, 1), 'date_end': date(2026, 10, 31)})
+        octubre.payslip_run_id = lote
+        self.assertEqual(lote.payslips_with_issues, 1)
+        ausencia.action_refuse()
+        self.assertFalse(self._avisos(octubre))
+
+    def test_una_compania_de_otro_pais_no_lleva_el_aviso(self):
+        ausencia = self._aplazada()
+        with patch.object(type(ausencia.employee_company_id), '_ne_es_colombia', lambda s: False):
+            octubre = self._recibo(ausencia.employee_id.version_id, date(2026, 10, 1), date(2026, 10, 31), calculado=False)
+            self.assertFalse(self._avisos(octubre))
 
     def test_rechazarla_sigue_permitido(self):
         ausencia = self._aplazada()
