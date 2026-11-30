@@ -1162,6 +1162,28 @@ class HrPayslip(models.Model):
                     'recibos nuevos.', recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name,
                     valor=format_amount(self.env, sum(entradas.mapped('amount')), recibo.company_id.currency_id)))
 
+    # ── Q-112: los días de ausencia se toman solo de Ausencias ──
+    @api.model
+    def _ne_codigos_de_ausencia(self):
+        """Códigos de las novedades de días que son una ausencia: los que descuentan del sueldo por la línea de días o por las fechas de la ausencia."""
+        return _NOVEDAD_AUSENCIA_WORKED_DAYS_CODES | _NOVEDAD_AUSENCIA_CALENDARIO_CODES
+
+    def _ne_validar_novedad_de_ausencia(self):
+        """La novedad manual de días de ausencia paga la ausencia sin descontar el sueldo (o no descuenta nada): solo una ausencia aprobada descuenta. El recibo no se calcula ni se confirma, aunque una regla propia lea la novedad
+        (pagaría, pero tampoco descontaría). Un reembolso (devuelve lo ya confirmado) no se detiene."""
+        codigos = self._ne_codigos_de_ausencia()
+        for recibo in self._ne_solo_colombia().filtered(lambda r: not r.credit_note):
+            entradas = recibo.input_line_ids.filtered(lambda e: e.code in codigos and not float_is_zero(e.amount, precision_digits=2))
+            if entradas:
+                primera = entradas[0]
+                dias = sum(entradas.filtered(lambda e: e.code == primera.code).mapped('amount'))
+                raise UserError(_(
+                    'No se puede calcular ni confirmar «%(recibo)s» de %(empleado)s: tiene la novedad «%(novedad)s» por %(dias)s día(s). Los días de ausencia se toman solo de Ausencias: con la novedad se pagaría o no se '
+                    'descontaría el sueldo de esos días. Registre y apruebe la ausencia con sus fechas (si ya está, no la repita), quite la novedad y use «Recalcular la hoja entera». Si el periodo ya está pagado: el '
+                    'administrador de nómina cancela primero ese recibo (sin reembolso), después se registra la ausencia —si ya la había registrado sobre ese periodo, rechácela y regístrela de nuevo— y se hace un recibo nuevo. %(permiso)s',
+                    recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name, novedad=primera.input_type_id.name, dias='%g' % dias,
+                    permiso=recibo._ne_aviso_permiso_contable()))
+
     def _ne_validar_duracion_periodo(self):
         """UserError si un recibo de la estructura general (compania colombiana) cubre mas dias que el maximo de la
         periodicidad de su contrato. La liquidacion, la prima y la bonificacion quedan fuera (su periodo es otro)."""
@@ -1191,6 +1213,7 @@ class HrPayslip(models.Model):
         # por pais) y env.company salen de la compania del recibo, no de la activa en el selector.
         res = True
         con_huella._ne_validar_novedad_libranza()       # H-F5-11
+        con_huella._ne_validar_novedad_de_ausencia()    # Q-112
         con_huella._ne_liq_validar_nomina_posterior()   # P0: una nómina no vuelve a pagar días que una liquidación confirmada cerró
         con_huella._ne_liq_validar_mes()                # P0: la liquidación sabe qué días del mes están pagados, o no se calcula
         operacion = tuple(con_huella.ids)               # R-2, opción A: los recibos que se calculan juntos (el cierre suma los anteriores del mismo mes)
@@ -1780,6 +1803,7 @@ class HrPayslip(models.Model):
         """
         colombia = self._ne_solo_colombia()
         colombia.filtered(lambda r: r.state == 'draft')._ne_validar_novedad_libranza()          # H-F5-11: también un recibo calculado antes de esta versión
+        colombia.filtered(lambda r: r.state == 'draft')._ne_validar_novedad_de_ausencia()       # Q-112: ídem
         colombia._ne_validar_duracion_periodo()
         colombia._ne_validar_sin_solape()
         colombia._ne_validar_tramos_cubiertos()   # H-F1-10: ningun recibo incluye un cambio de la ficha y ningun tramo del periodo queda sin recibo

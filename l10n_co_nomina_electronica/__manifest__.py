@@ -1,6 +1,6 @@
 {
     'name': 'Colombia - Nómina',
-    'version': '19.0.1.0.4',
+    'version': '19.0.1.0.5',
     'category': 'Human Resources/Payroll',
     'countries': ['co'],
     'summary': 'Generación y envío de Nómina Electrónica a la DIAN (Resolución 000013 de 2021)',

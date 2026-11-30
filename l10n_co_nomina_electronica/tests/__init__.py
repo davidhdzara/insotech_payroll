@@ -215,3 +215,4 @@ from . import test_pantallas_lote1       # lote 1 de mejoras (Q-59, 38, 48, 73 y
 from . import test_medios_de_pago          # Q-120
 from . import test_numeracion_habilitacion          # Q-114
 from . import test_recibo_reportado       # Q-111
+from . import test_novedad_ausencia       # Q-112

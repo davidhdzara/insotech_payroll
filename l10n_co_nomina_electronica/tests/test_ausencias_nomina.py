@@ -43,6 +43,7 @@ ningún dato.
 """
 
 from datetime import date, datetime
+from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import UserError
@@ -399,8 +400,11 @@ class TestAusenciasNomina(TransactionCase):
             'code': 'CO_VAC',
             'amount': 15,
         })
-        with self.assertRaises(UserError):
+        with self.assertRaises(UserError) as detenido:          # Q-112: la novedad de días de ausencia detiene el cálculo
             payslip.compute_sheet()
+        self.assertIn('se toman solo de Ausencias', str(detenido.exception))
+        with self.assertRaises(UserError):          # y la regla, sin esa parada, tampoco suma ni elige en silencio
+            self._calcular_como_antes_de_q112(payslip)
 
     def test_ausencia_que_cruza_de_mes(self):
         """Vacaciones del 25 de agosto al 5 de septiembre -- solo el tramo de septiembre
@@ -721,11 +725,16 @@ class TestAusenciasNomina(TransactionCase):
             'amount': amount,
         })
 
+    def _calcular_como_antes_de_q112(self, payslip):
+        """Q-112 detiene estos recibos al calcular; la parada del XML y la de la regla siguen cubriendo los calculados antes."""
+        with patch.object(type(payslip), '_ne_validar_novedad_de_ausencia', lambda recibos: None):
+            payslip.compute_sheet()
+
     def test_xml_vacaciones_sin_ausencia_levanta_usererror(self):
         employee, contract = self._make_contract('XmlVacSinAusencia', wage=1800000.0)
         payslip = self._make_payslip(employee, contract, date(2026, 9, 1), date(2026, 9, 30))
         self._solo_input_manual(payslip, 'input_co_vac', 'CO_VAC', 15)
-        payslip.compute_sheet()
+        self._calcular_como_antes_de_q112(payslip)
         with self.assertRaises(UserError):
             payslip._collect_payslip_data()
 
@@ -736,7 +745,7 @@ class TestAusenciasNomina(TransactionCase):
         employee, contract = self._make_contract('XmlIncSinAusencia', wage=1800000.0)
         payslip = self._make_payslip(employee, contract, date(2026, 9, 1), date(2026, 9, 30))
         self._solo_input_manual(payslip, 'input_co_inc_comun', 'CO_INC_COMUN', 2)
-        payslip.compute_sheet()
+        self._calcular_como_antes_de_q112(payslip)
         with self.assertRaises(UserError):
             payslip._collect_payslip_data()
 
@@ -744,7 +753,7 @@ class TestAusenciasNomina(TransactionCase):
         employee, contract = self._make_contract('XmlLicMatSinAusencia', wage=1800000.0)
         payslip = self._make_payslip(employee, contract, date(2026, 9, 1), date(2026, 9, 30))
         self._solo_input_manual(payslip, 'input_co_lic_mat', 'CO_LIC_MAT', 10)
-        payslip.compute_sheet()
+        self._calcular_como_antes_de_q112(payslip)
         with self.assertRaises(UserError):
             payslip._collect_payslip_data()
 
@@ -752,7 +761,7 @@ class TestAusenciasNomina(TransactionCase):
         employee, contract = self._make_contract('XmlLicRemSinAusencia', wage=1800000.0)
         payslip = self._make_payslip(employee, contract, date(2026, 9, 1), date(2026, 9, 30))
         self._solo_input_manual(payslip, 'input_co_lic_rem', 'CO_LIC_REM', 5)
-        payslip.compute_sheet()
+        self._calcular_como_antes_de_q112(payslip)
         with self.assertRaises(UserError):
             payslip._collect_payslip_data()
 
@@ -768,7 +777,7 @@ class TestAusenciasNomina(TransactionCase):
         employee, contract = self._make_contract('XmlLicNRSinAusencia', wage=1800000.0)
         payslip = self._make_payslip(employee, contract, date(2026, 9, 1), date(2026, 9, 30))
         self._solo_input_manual(payslip, 'input_co_lic_nr', 'CO_LIC_NR', 3)
-        payslip.compute_sheet()
+        self._calcular_como_antes_de_q112(payslip)
         xml_dict = payslip._collect_payslip_data()
         self.assertNotIn('Licencias', xml_dict['devengados'])
 
