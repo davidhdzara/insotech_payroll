@@ -247,16 +247,21 @@ class TestNetoRedondeo(TransactionCase):
 
     # ── las 4 reglas de neto usan el ayudante ────────────────────────
     def test_las_reglas_de_neto_de_las_4_estructuras_usan_el_ayudante(self):
-        for estructura, codigo, categoria in (
-                (self.est_general, 'CO_NETO', 'DEV'), (self.est_liquidacion, 'CO_LIQ_NETO', 'DEV'),
-                (self.est_prima, 'CO_PRIMA_NETO', 'PREST'), (self.est_bonificacion, 'CO_BON_NETO', 'DEV')):
+        ayudante = "result = payslip._ne_neto_redondeado(result_rules, '%s')"
+        # Q-134: la liquidación suma además las cesantías de años anteriores que paga (CES_PAGO_ANT no es hija de DEV: no son
+        # devengado del periodo, pero sí salen en el neto), redondeadas línea a línea igual que el resto.
+        liquidacion = ("result = payslip._ne_redondear_moneda(payslip._ne_neto_redondeado(result_rules, 'DEV') + "
+                       "payslip._ne_suma_lineas_redondeadas(result_rules, 'CES_PAGO_ANT'))")
+        for estructura, codigo, esperado in (
+                (self.est_general, 'CO_NETO', ayudante % 'DEV'), (self.est_liquidacion, 'CO_LIQ_NETO', liquidacion),
+                (self.est_prima, 'CO_PRIMA_NETO', ayudante % 'PREST'), (self.est_bonificacion, 'CO_BON_NETO', ayudante % 'DEV')):
             with self.subTest(regla=codigo):
                 regla = estructura.rule_ids.filtered(lambda r: r.code == codigo)
                 self.assertEqual(len(regla), 1)
                 # Solo las líneas de código (los comentarios de la fórmula aún explican por qué categories['DEDU'] ya incluye SS_EMP).
                 codigo_fuente = [l.strip() for l in regla.amount_python_compute.splitlines()
                                  if l.strip() and not l.strip().startswith('#')]
-                self.assertEqual(codigo_fuente, ["result = payslip._ne_neto_redondeado(result_rules, '%s')" % categoria])
+                self.assertEqual(codigo_fuente, [esperado])
 
     # ── integración: compute_sheet() y el asiento ────────────────────
     def test_liquidacion_estilo_acevedo_el_neto_guardado_es_la_suma_de_las_lineas_y_el_asiento_cuadra(self):
@@ -265,6 +270,7 @@ class TestNetoRedondeo(TransactionCase):
         recibo = self._recibo(
             self.est_liquidacion, 'LiqAcevedoIntegracion', SMMLV_2026, date(2025, 6, 1), date(2026, 1, 30),
             date_start=date(2025, 6, 1))
+        recibo.l10n_co_ne_liq_ces_fuera = True      # Q-134: las cesantías de 2025 no son lo que se prueba aquí
         recibo.compute_sheet()
         self.assertAlmostEqual(self._linea(recibo, 'CO_LIQ_PRIMA').total, 166666.67, places=2)
         self.assertAlmostEqual(self._linea(recibo, 'CO_LIQ_CESANTIAS').total, 166666.67, places=2)
