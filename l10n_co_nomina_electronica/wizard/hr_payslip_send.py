@@ -196,6 +196,9 @@ class HrPayslipSend(models.TransientModel):
 
         # 2. Comprobante de pago por correo: UN correo por (empleado, fecha de pago), sin depender del estado DIAN.
         if self.checkbox_send_mail:
+            anteriores = self.payslip_ids._ne_anteriores_al_aviso()          # Q-72: la fecha frena el correo automático, no este envío; se dice cuántos son
+            if anteriores:
+                avisos.append(_('%s recibo(s) de este envío son de periodos anteriores a «Avisar al empleado desde»: el comprobante se envía porque usted lo pidió aquí.', len(anteriores)))
             agrupados = self.env['hr.payslip']._ne_comprobantes(self.payslip_ids)
             for recibo, motivo in agrupados['sin_fecha']:
                 problemas.append(_('%(recibo)s: no se envió el comprobante (%(motivo)s)',

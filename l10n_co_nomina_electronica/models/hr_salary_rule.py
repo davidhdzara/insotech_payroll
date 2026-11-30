@@ -275,6 +275,13 @@ class HrSalaryRule(models.Model):
              'extras y el trabajo en días de descanso obligatorio (dominicales y festivos), y el auxilio de transporte (no es salario para las vacaciones). El recargo nocturno '
              'ordinario sí entra. Solo el administrador del sistema puede marcarla o desmarcarla. Esta marca se siembra desde el XML del módulo: cada actualización del módulo '
              'devuelve a su valor sembrado la de las reglas de la estructura general; las reglas propias del cliente no se tocan.')
+    # CC-12: qué pagos son salario VARIABLE y se promedian en las prestaciones (``HrPayslip._ne_promedio_variable``). Ninguna marca de base lo separa (la de prima y cesantías incluye sueldo, auxilio y vacaciones).
+    l10n_co_ne_promedia_variable = fields.Boolean(
+        string='Se promedia en prestaciones (salario variable)', default=False,
+        help='Si está marcada, lo que paga esta regla en los recibos confirmados de nómina y de bonificación (esta, solo si es salarial) se promedia y suma a la base de la prima de servicios (CST arts. 127, 253 y 306), '
+             'siempre que además esté marcada «Base de prima y cesantías». Se marca lo variable: horas extras, recargos, comisiones, bonificaciones y viáticos salariales; NO el sueldo, el auxilio de transporte, las '
+             'vacaciones ni lo no salarial. Solo el administrador del sistema puede marcarla o desmarcarla. Esta marca se siembra desde el XML del módulo: cada actualización del módulo devuelve a su valor sembrado la '
+             'de las reglas del módulo; las reglas propias del cliente no se tocan.')
     # Selector del concepto en «Agregar concepto» (22-nov, diseño aprobado por el TL; doc 74 §19): una regla «se alimenta de una novedad» si existe un tipo de novedad
     # (``hr.payslip.input.type``) con SU MISMO ``code``. Es la definición verificable (1 a 1 por ``code`` en la estructura general: 38 de 44 tipos; los otros 6 son de otras
     # estructuras o de las asignaciones salariales). Calculado y buscable: sin dato nuevo que mantener ni listas de códigos en el código.
@@ -372,16 +379,16 @@ class HrSalaryRule(models.Model):
                 'Solo un administrador del sistema puede marcar o desmarcar «Vigilar habitualidad» en una regla salarial: decide de qué conceptos no salariales '
                 'avisa el recibo cuando se pagan mes a mes.'))
 
-    _NE_MARCAS_DE_LA_BASE_PRESTACIONAL = ('l10n_co_ne_base_prima_cesantias', 'l10n_co_ne_base_vacaciones')
+    _NE_MARCAS_DE_LA_BASE_PRESTACIONAL = ('l10n_co_ne_base_prima_cesantias', 'l10n_co_ne_base_vacaciones', 'l10n_co_ne_promedia_variable')
 
     def _ne_exigir_administrador_para_base_prestacional(self):
-        """.303: marcar o desmarcar las bases de las provisiones («Base de prima y cesantías», «Base de vacaciones») es del administrador del sistema, como «ajustable» y
+        """.303 y CC-12: marcar o desmarcar las bases de las prestaciones («Base de prima y cesantías», «Base de vacaciones», «Se promedia en prestaciones») es del administrador del sistema, como «ajustable» y
         «Vigilar habitualidad» (``base.group_system``). El superusuario (carga de datos del módulo, ``-u``) no pasa por aquí. Sin ``groups=`` en el campo: el cálculo de
         las provisiones lo lee con el usuario de nómina."""
         if not self.env.su and not self.env.user.has_group('base.group_system'):
             raise AccessError(_(
-                'Solo un administrador del sistema puede marcar o desmarcar la base de prima, cesantías o vacaciones en una regla salarial: decide qué pagos entran a la base '
-                'de las provisiones de prestaciones.'))
+                'Solo un administrador del sistema puede marcar o desmarcar la base de prima, cesantías o vacaciones, o el promedio de lo variable, en una regla salarial: decide qué pagos entran a la base '
+                'de las prestaciones y de sus provisiones.'))
 
     @api.model_create_multi
     def create(self, vals_list):

@@ -11,6 +11,13 @@
         <!--  Base legal: Art. 306-307 CST.                                -->
         <!--                                                                -->
         <!-- ============================================================ -->
+        <!-- CC-12: lo pagado por variables en meses sin recibo en el sistema (admite 0: cuenta que la línea exista). Sin regla: solo la lee el promedio. -->
+        <record id="input_co_var_prima_ces" model="hr.payslip.input.type">
+            <field name="name">Variables no registradas en el sistema (prima y cesantías)</field>
+            <field name="code">CO_VAR_PRIMA_CES</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
         <record id="hr_payroll_structure_co_prima" model="hr.payroll.structure">
             <field name="name">Prima de Servicios - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
@@ -22,6 +29,7 @@
                  ausente en el registro de datos. -->
             <field name="use_worked_day_lines" eval="False"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces'))]"/>
         </record>
 
         <!-- ==================== CO_PRIMA_BASE ==================== -->
@@ -34,7 +42,7 @@
             <field name="condition_select">none</field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
-# Base prima = salario mensual + auxilio de transporte (si aplica)
+# Base prima = salario mensual + auxilio de transporte (si aplica) + promedio del salario variable (CC-12)
 # El auxilio de transporte se incluye en la base de prima siempre que
 # el salario no supere el tope de SMMLV (parametro l10n_co_aux_transporte_tope_smmlv; hoy 2 SMMLV, Art. 7 Ley 1 de 1963,
 # fuente secundaria: pendiente de confirmar por David)
@@ -53,7 +61,8 @@ if _salario &lt;= payslip._rule_parameter('l10n_co_smmlv', payslip.date_from) * 
 if version.l10n_co_ne_integral_salary:
     result = 0  # Salario integral no genera prima
 else:
-    result = _salario + _aux_transporte
+    # CC-12 (CST arts. 127, 253 y 306): mas el promedio mensual de lo variable de los recibos confirmados del semestre (reglas marcadas «Se promedia en prestaciones»).
+    result = _salario + _aux_transporte + payslip._ne_promedio_prima()['promedio']
             </field>
             <field name="appears_on_payslip" eval="False"/>
             <!-- Explicitos (eval="False"): un -u no borra un campo que ya no aparece en el registro de
@@ -310,6 +319,7 @@ result_qty = _dias
             <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
             <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
             <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
             <field name="condition_select">python</field>
             <field name="condition_python">
 # H-F1-09: apoyo del aprendiz pendiente del ultimo tramo, en una etapa SIN prestaciones (lectiva). El sueldo del contrato es el apoyo; CO_LIQ_SALARIOS queda en 0.
@@ -339,6 +349,7 @@ result_qty = payslip._ne_dias_pagables()
             <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
             <field name="l10n_co_ne_base_prima_cesantias" eval="True"/>
             <field name="l10n_co_ne_base_vacaciones" eval="True"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
             <field name="condition_select">python</field>
             <field name="condition_python">
 # H-F1-09: apoyo del aprendiz pendiente del ultimo tramo, en una etapa que causa prestaciones (practica o dual). El sueldo del contrato es el apoyo; CO_LIQ_SALARIOS queda en 0.
@@ -368,6 +379,7 @@ result_qty = payslip._ne_dias_pagables()
             <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
             <field name="l10n_co_ne_base_prima_cesantias" eval="True"/>
             <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
             <field name="condition_select">python</field>
             <field name="condition_python">
 # Auxilio de los dias del ultimo tramo que ningun recibo de nomina confirmado haya pagado: la misma decision que CO_AUX_TRANS de la nomina general, con las fechas de la liquidacion (date_to: el
@@ -1018,6 +1030,7 @@ result = -_valor if _valor &gt; 0 else 0
             <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
             <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
             <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
             <field name="sequence">111</field>
             <field name="category_id" ref="hr_salary_rule_category_acumuladores_internos"/>
             <field name="struct_id" ref="hr_payroll_structure_co_liquidacion"/>
@@ -1132,6 +1145,10 @@ result = inputs['CO_BON_VALOR'].amount
             <field name="appears_on_payslip" eval="True"/>
             <field name="l10n_co_ne_dian_concept">BonificacionS</field>
             <field name="l10n_co_ugpp_payment_type">tp_salarial</field>
+            <!-- CC-12: la bonificación salarial es variable y base de las prestaciones (esta estructura no tiene provisiones). -->
+            <field name="l10n_co_ne_base_prima_cesantias" eval="True"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="True"/>
+            <field name="l10n_co_ne_promedia_variable" eval="True"/>
             <field name="note">Valor de la bonificacion extraordinaria.
 Si la bonificacion es salarial (campo l10n_co_ne_is_salarial en el payslip),
 se aplicaran descuentos de salud y pension.
@@ -1216,6 +1233,7 @@ result = -_valor if _valor &gt; 0 else 0
             <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
             <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
             <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
             <field name="sequence">31</field>
             <field name="category_id" ref="hr_salary_rule_category_acumuladores_internos"/>
             <field name="struct_id" ref="hr_payroll_structure_co_bonificacion"/>

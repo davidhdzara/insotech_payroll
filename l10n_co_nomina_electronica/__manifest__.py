@@ -1,6 +1,6 @@
 {
     'name': 'Colombia - Nómina',
-    'version': '19.0.1.0.7',
+    'version': '19.0.1.0.8',
     'category': 'Human Resources/Payroll',
     'countries': ['co'],
     'summary': 'Generación y envío de Nómina Electrónica a la DIAN (Resolución 000013 de 2021)',
@@ -127,6 +127,7 @@ Funcionalidades principales:
         'views/hr_salary_attachment_views.xml',
         # Reports
         'report/hr_payslip_ne_report.xml',
+        'data/mail_template_comprobante_colombia.xml',      # Q-72: después del informe que adjunta
         'report/comprobante_pago_report.xml',
         'report/representacion_grafica_report.xml',
         'report/ugpp_oficio_report.xml',

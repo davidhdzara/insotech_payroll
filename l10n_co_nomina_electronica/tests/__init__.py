@@ -216,3 +216,5 @@ from . import test_medios_de_pago          # Q-120
 from . import test_numeracion_habilitacion          # Q-114
 from . import test_recibo_reportado       # Q-111
 from . import test_novedad_ausencia       # Q-112
+from . import test_prima_variable          # CC-12
+from . import test_correo_colilla          # Q-72

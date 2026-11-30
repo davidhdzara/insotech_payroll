@@ -28,7 +28,7 @@ def _ordenadas(filas):
     return sorted(filas, key=json.dumps)
 
 
-def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=None, riesgo=False):
+def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=None, riesgo=False, promedio=None):
     """Texto ``"<versión>:<sha256>"`` de los datos de un recibo.
 
     :param cabecera: (empleado_id, contrato_id, estructura_id, fecha_desde, fecha_hasta)
@@ -40,6 +40,7 @@ def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=Non
     :param ausencias: iterable de (ausencia_id, fecha_desde, fecha_hasta, tipo_de_ausencia_id)
     :param mes: lo que la retención lee del mes (R-2): ``None`` o ``[cierra, [[recibo_id, base, base_salarial, salud, pensión, retenido, exento], ...]]``
     :param riesgo: clase de riesgo ARL efectiva (la del contrato o, sin ella, la de la compañía); de ella sale la tarifa del aporte
+    :param promedio: lo que un recibo de prima lee de otros para promediar lo variable: ``[total, días, [[recibo_id, valor], ...]]``; ``None`` (los demás recibos) no cambia su huella
     """
     empleado, contrato, estructura, desde, hasta = cabecera
     datos = {
@@ -53,5 +54,7 @@ def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=Non
         'mes': mes,
         'riesgo': _vinculo(riesgo),
     }
+    if promedio is not None:
+        datos['promedio'] = promedio
     texto = json.dumps(datos, sort_keys=True, separators=(',', ':'))
     return '%s:%s' % (VERSION, hashlib.sha256(texto.encode('utf-8')).hexdigest())

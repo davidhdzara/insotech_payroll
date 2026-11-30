@@ -172,6 +172,12 @@
                         <setting string="Febrero en prestaciones" help="Cómo se cuentan los días de febrero en prima, cesantías, intereses, indemnización y vacaciones de la liquidación. No afecta el sueldo mensual ni los días de PILA.">
                             <field name="l10n_co_ne_febrero_modo"/>
                         </setting>
+                        <setting string="Avisar al empleado desde" help="Los recibos cuyo periodo termina antes de esta fecha se confirman sin correo automático al empleado (el PDF se genera igual). Vacío: Odoo avisa siempre.">
+                            <field name="l10n_co_ne_avisar_desde"/>
+                        </setting>
+                        <setting string="Exigir meses completos para promediar lo variable" help="La prima promedia horas extras, recargos, comisiones y demás pagos variables de los recibos confirmados. Si se activa, no se confirma cuando faltan recibos de algún mes del promedio y no se digitó la novedad «Variables no registradas en el sistema». Apagado por defecto: el recibo solo avisa.">
+                            <field name="l10n_co_ne_exigir_meses_variable"/>
+                        </setting>
                         <setting string="Separar el mes en documentos por cambio de tipo de trabajador" groups="base.group_system" help="Si el tipo de trabajador cambia dentro del mes (por ejemplo un aprendiz de la etapa lectiva a la práctica), el mes se parte en un documento por tramo; el segundo y los siguientes llevan «Novedad» con el CUNE del anterior. Apagado por defecto y solo para el administrador del sistema: NO VERIFICADO con la DIAN (doc 95 §4).">
                             <field name="l10n_co_ne_segmentar_mes"/>
                         </setting>

@@ -1237,7 +1237,7 @@ class HrPayslip(models.Model):
             res = super(HrPayslip, recibos.with_context(
                 ne_sugeridos=sugeridos, ne_retencion=cifras_retencion, ne_rete_operacion=operacion, ne_calculo=uuid.uuid4().hex)).compute_sheet()
             recibos._ne_registrar_ajustes(sugeridos)
-            recibos._ne_regenerar_conceptos()
+            recibos.with_context(ne_calculando=True)._ne_regenerar_conceptos()          # CC-12: la huella nueva aún no está guardada
         colombia._ne_validar_terceros_deducciones()
         con_huella._ne_liq_guardar_pagados()            # P0: los recibos del mes cuyos días resta la liquidación
         con_huella.with_context(ne_rete_operacion=operacion)._ne_rete_guardar_cifras(cifras_retencion)          # R-2: antes de la huella, que lee lo sumado
@@ -1756,7 +1756,7 @@ class HrPayslip(models.Model):
         """La huella de los datos ACTUALES del recibo (``services.huella_calculo``). Datos propios del recibo que el cálculo lee: cabecera (con su versión), salario del contrato (D1), su clase de riesgo ARL efectiva (Q-60), tramo
         pagable (solo v19: ``_ne_rango_activo``; una versión nueva o un cambio de fechas del contrato no recalcula el borrador y H-F1-10 corta por versión), novedades, días trabajados (las
         reglas de básico y de ausencias los leen), ajustes de la empresa, lo que la retención lee del mes (R-2: si cierra y los recibos que suma) y las ausencias VALIDADAS del empleado que se
-        cruzan con el periodo (D2; la cadena de prórrogas anterior al periodo no entra). Fuera: parámetros, reglas, datos del empleado, el resto de la versión y los demás recibos anteriores (se
+        cruzan con el periodo (D2; la cadena de prórrogas anterior al periodo no entra) y, en una prima, lo que promedia del salario variable (CC-12: ``_ne_promedio_huella``). Fuera: parámetros, reglas, datos del empleado, el resto de la versión y los demás recibos anteriores (se
         resuelven con «Calcular hoja»)."""
         self.ensure_one()
         recibo = self.sudo()                 # solo se resumen valores: no depende de las reglas de acceso del usuario que calcula o confirma
@@ -1772,6 +1772,7 @@ class HrPayslip(models.Model):
             ajustes=[(a.salary_rule_id.id, a.quantity, a.rate, a.amount) for a in recibo.l10n_co_ajuste_ids],
             ausencias=[(a.id, a.request_date_from, a.request_date_to, a.holiday_status_id.id) for a in ausencias],
             mes=recibo._ne_rete_huella(),
+            promedio=recibo._ne_promedio_huella(),
             riesgo=bool(recibo.version_id) and recibo.version_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
@@ -1793,7 +1794,7 @@ class HrPayslip(models.Model):
         raise UserError(_(
             'No se puede confirmar: la hoja de cálculo no está al día en %(cantidad)s recibo(s):\n%(recibos)s\n'
             'Cambiaron sus novedades, ajustes, días trabajados, datos del recibo, el salario o la clase de riesgo ARL del contrato, los días del periodo en que ese salario rige (un aumento o un cambio de fechas del '
-            'contrato) o las ausencias del periodo después del último cálculo, o la hoja se calculó antes de esta versión. Abra cada recibo, pulse «Calcular hoja», revise las líneas y vuelva a '
+            'contrato), las ausencias del periodo o (en una prima) los recibos que promedia después del último cálculo, o la hoja se calculó antes de esta versión. Abra cada recibo, pulse «Calcular hoja», revise las líneas y vuelva a '
             'confirmar. «Recalcular la hoja entera» además rehace los días trabajados y descarta los que se hayan editado a mano.', cantidad=len(viejos), recibos='\n'.join(lineas)))
 
     def action_payslip_done(self):
@@ -1810,6 +1811,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_cuenta_neto()
         colombia._ne_validar_cuentas_reintegro()
         colombia._ne_validar_pacto_no_salarial()
+        colombia.filtered(lambda r: r.state == 'draft')._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
         por_confirmar = colombia.filtered(lambda r: r.state == 'draft')
         por_confirmar._ne_liq_validar_nomina_posterior()          # P0: no se paga dos veces lo que una liquidación confirmada cerró
@@ -2055,9 +2057,9 @@ class HrPayslip(models.Model):
                 raise UserError(mensaje)
 
 
-    # Plantilla nativa de la colilla (hr_payroll): se resuelve SIEMPRE por xmlid, nunca "la primera" que devuelva la
+    # Plantilla de la colilla que propone «Enviar y Procesar» (Q-72: la del módulo, en español): se resuelve SIEMPRE por xmlid, nunca "la primera" que devuelva la
     # base (doc 53 §23.17, 8b / D-G).
-    NE_MAIL_TEMPLATE_XMLID = 'hr_payroll.mail_template_new_payslip'
+    NE_MAIL_TEMPLATE_XMLID = 'l10n_co_nomina_electronica.mail_template_comprobante_co'
     NE_REPORT_COMPROBANTE_XMLID = 'l10n_co_nomina_electronica.action_report_comprobante_pago'
     NE_MARCA_CORREO_COMPROBANTE = 'Comprobante de pago enviado por correo'
 
@@ -2118,6 +2120,7 @@ class HrPayslip(models.Model):
         if not correo_en_cola:
             raise UserError(_('La plantilla "%(plantilla)s" no generó el correo del comprobante de pago de "%(recibo)s".',
                               plantilla=template.display_name, recibo=referencia.display_name))
+        correo_en_cola._ne_un_solo_comprobante(template, adjunto, empleado.work_contact_id)
         for recibo in self:
             recibo.message_post(
                 body=_('%(marca)s a %(correo)s con la plantilla "%(plantilla)s".', marca=self.NE_MARCA_CORREO_COMPROBANTE,
