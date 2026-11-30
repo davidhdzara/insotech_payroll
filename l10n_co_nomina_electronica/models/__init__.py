@@ -31,6 +31,7 @@ from . import ir_sequence
 from . import report_payslip_ne
 from . import report_comprobante_pago
 from . import report_representacion_grafica
+from . import hr_leave_aplazada          # Q-124: no se reporta una ausencia al mes siguiente
 from . import hr_leave_prorroga
 from . import hr_payslip_run
 from . import ir_actions_report

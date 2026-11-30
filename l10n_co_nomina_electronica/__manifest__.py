@@ -1,6 +1,6 @@
 {
     'name': 'Colombia - Nómina',
-    'version': '19.0.1.0.12',
+    'version': '19.0.1.0.13',
     'category': 'Human Resources/Payroll',
     'countries': ['co'],
     'summary': 'Generación y envío de Nómina Electrónica a la DIAN (Resolución 000013 de 2021)',
@@ -36,6 +36,7 @@ Funcionalidades principales:
         'l10n_co',
         'l10n_latam_base',
         'hr_holidays',
+        'hr_payroll_holidays',          # Q-124: la ausencia «por aplazar» (se instala sola con nómina y ausencias)
         'hr_work_entry_holidays',
         'certificate',
     ],

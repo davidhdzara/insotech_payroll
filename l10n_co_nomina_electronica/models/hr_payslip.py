@@ -1477,6 +1477,7 @@ class HrPayslip(models.Model):
             confirmados._ne_exigir_que_nadie_ocupe_su_periodo(van_juntos=self)
         if vals.get('state') == 'draft':          # Q-96: aquí pasan el botón, el lote y cualquier escritura que vuelva editable un recibo
             self.filtered(lambda r: r.state != 'draft')._ne_exigir_que_ningun_reembolso_lo_anule()
+            self._ne_cerrados_con_asiento()._ne_detener_por_asiento_conservado()          # Q-118
         # Clase A (.335): un recibo de un documento mensual que pierde un pago (anular, borrador, cancelar, lote o cualquier otra escritura) no puede dejar enviable un XML que lo lleva.
         vigilados = self.filtered('l10n_co_ne_documento_id') if self._NE_CAMPOS_DEL_PAGO.intersection(vals) else self.browse()
         antes = {recibo.id: recibo.sudo()._ne_pagos_vigentes() for recibo in vigilados}
@@ -1495,6 +1496,29 @@ class HrPayslip(models.Model):
         return res
 
     _NE_CAMPOS_DEL_PAGO = frozenset({'state', 'paid_date', 'l10n_co_ne_fecha_pago_registrada'})
+
+    # ── Q-118: un recibo que conserva su asiento no se reabre ni se confirma otra vez ──
+    def _ne_cerrados_con_asiento(self):
+        """De ``self``, los recibos colombianos confirmados, pagados o cancelados que siguen ligados a un asiento."""
+        return self._ne_solo_colombia().filtered(lambda r: r.move_id and r.state != 'draft')
+
+    def _ne_detener_por_asiento_conservado(self):
+        """El nativo solo crea el asiento si el recibo no tiene (``not slip.move_id``). Al cancelar, un asiento que no se puede borrar (periodo cerrado o diario inalterable) se reversa y el recibo sigue ligado a él:
+        confirmarlo otra vez lo dejaría sin contabilizar. La salida es un recibo nuevo, que además conserva la historia del anterior con su asiento y su reversión."""
+        if not self:
+            return
+        lineas = []
+        for recibo in self:
+            if recibo.state == 'cancel':
+                salida = _('Haga un recibo nuevo para el mismo periodo.')
+            elif recibo.state in ('validated', 'paid'):
+                salida = _('Cancélelo primero (si figura pagado, quite antes el pago con «Sin pagar»); si después sigue con el asiento (periodo cerrado o diario inalterable), haga un recibo nuevo para el mismo periodo.')
+            else:
+                salida = _('No lo confirme: haga un recibo nuevo para el mismo periodo.')
+            lineas.append(_('«%(recibo)s» de %(empleado)s, ligado al asiento %(asiento)s. %(salida)s', recibo=recibo._ne_recibos_con_id(), empleado=recibo.employee_id.name,
+                            asiento=recibo.move_id.sudo().display_name, salida=salida))
+        raise UserError(_(
+            'Un recibo que conserva su asiento no se vuelve a borrador ni se confirma otra vez: no se crearía un asiento nuevo y la nómina quedaría sin contabilizar.\n%s', '\n'.join(lineas)))
 
     # ── Q-111: un recibo reportado no cambia de documento ni se borra ──
     def _ne_documentos_que_lo_retienen(self):
@@ -1830,6 +1854,7 @@ class HrPayslip(models.Model):
         colombia.filtered(lambda r: r.state == 'draft')._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
         por_confirmar = colombia.filtered(lambda r: r.state == 'draft')
+        por_confirmar.filtered('move_id')._ne_detener_por_asiento_conservado()          # Q-118: también el que ya estaba en borrador con su asiento
         por_confirmar._ne_liq_validar_nomina_posterior()          # P0: no se paga dos veces lo que una liquidación confirmada cerró
         por_confirmar._ne_validar_nomina_tras_cesantias()        # Q-78
         por_confirmar._ne_liq_validar_mes()                       # P0: la liquidación se comprueba otra vez al confirmar
