@@ -273,7 +273,7 @@ class TestAjusteConceptoRecibo(TransactionCase):
             self.Ajuste.create({'slip_id': recibo.id, 'salary_rule_id': self._regla('CO_NETO').id, 'amount': 1.0})
         # .298 (decisión de David, 21-nov, riesgo UGPP): lo que sale de la ley o del cálculo NO se ajusta, con un error que dice por qué.
         for codigo in ('CO_SALUD_EMP', 'CO_PENSION_EMP', 'CO_FSP', 'CO_RETEFUENTE', 'CO_EMBARGO', 'CO_SALUD_CIA', 'CO_PROV_PRIMA', 'CO_IBC_SP', 'CO_VAC',
-                       'CO_AUX_TRANS', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INT_CES', 'CO_INDEMNIZ', 'CO_APOYO_SOST'):   # fórmulas de ley: ajustar a la baja es pagar de menos
+                       'CO_AUX_TRANS', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INT_CES', 'CO_INT_CES_ANT', 'CO_INDEMNIZ', 'CO_APOYO_SOST'):   # fórmulas de ley: ajustar a la baja es pagar de menos
             with self.assertRaisesRegex(ValidationError, 'UGPP', msg=codigo):
                 self.Ajuste.create({'slip_id': recibo.id, 'salary_rule_id': self._regla(codigo).id, 'amount': 1.0})
         # ... y los conceptos de pago y las deducciones voluntarias o pactadas sí.

@@ -12,7 +12,7 @@ from dateutil.relativedelta import relativedelta
 
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
-from odoo.tools import float_is_zero
+from odoo.tools import float_is_zero, formatLang
 
 _CONFIRMADOS = ('done', 'paid')
 _ESTRUCTURA = 'l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias'
@@ -23,6 +23,11 @@ _PROVISION_EXTERNA = {'CO_PROV_CESANTIAS': 'CO_CES_PROV_EXT', 'CO_PROV_INT_CES':
 # intereses salen en el neto, cuya cuenta de crédito es la de la regla del neto).
 _CON_LAS_DOS_CUENTAS = ('CO_CES_VALOR', 'CO_CES_AJUSTE', 'CO_CES_INT_AJUSTE')
 _CON_CUENTA_DE_DEBITO = ('CO_CES_INT',)
+# Intereses de cesantías del año que ya se pagaron: la regla de la nómina (los de años anteriores van en CO_INT_CES_ANT, que no se resta) y la novedad de lo pagado fuera de Odoo.
+_INTERESES_PAGADOS = 'CO_INT_CES'
+_INTERESES_PAGADOS_EXTERNOS = 'CO_INT_CES_PAG_EXT'
+# Reglas que liquidan los intereses -> la regla de las cesantías sobre las que se calculan.
+_REGLAS_DE_INTERESES = {'CO_CES_INT': 'CO_CES_VALOR', 'CO_LIQ_INT_CES': 'CO_LIQ_CESANTIAS'}
 
 
 class HrPayslipCesantias(models.Model):
@@ -165,14 +170,92 @@ class HrPayslipCesantias(models.Model):
         return {'salario': salario, 'auxilio': auxilio, 'promedio': promedio, 'base': salario + auxilio + promedio, 'variable': variable}
 
     # ── lo ya causado en el año ──
+    def _ne_recibos_confirmados_del_anio(self):
+        """Los demás recibos confirmados del contrato en el año de las cesantías (hasta su fin), reembolsos incluidos."""
+        self.ensure_one()
+        fin = self._ne_fin_de_cesantias()
+        return self.sudo().search([
+            ('contract_id', '=', self.contract_id.id), ('company_id', '=', self.company_id.id), ('state', 'in', _CONFIRMADOS),
+            ('date_to', '>=', date(fin.year, 1, 1)), ('date_to', '<=', fin), ('id', 'not in', self.ids)])
+
     def _ne_cesantias_provisionadas(self, codigo):
         """Lo que las nóminas confirmadas del año causaron por la regla de provisión ``codigo`` (los reembolsos restan)."""
         self.ensure_one()
-        fin = self._ne_fin_de_cesantias()
-        recibos = self.sudo().search([
-            ('contract_id', '=', self.contract_id.id), ('company_id', '=', self.company_id.id), ('state', 'in', _CONFIRMADOS),
-            ('date_to', '>=', date(fin.year, 1, 1)), ('date_to', '<=', fin), ('id', 'not in', self.ids)])
-        return sum(recibos.line_ids.filtered(lambda l: l.code == codigo).mapped('total'))
+        return sum(self._ne_recibos_confirmados_del_anio().line_ids.filtered(lambda l: l.code == codigo).mapped('total'))
+
+    # ── intereses del año ya pagados ──
+    def _ne_intereses_pagados_en_nominas(self):
+        """``[(recibo, valor)]`` de los intereses de cesantías del año pagados en los recibos confirmados (los reembolsos restan)."""
+        self.ensure_one()
+        pagos = [(r, sum(r.line_ids.filtered(lambda l: l.code == _INTERESES_PAGADOS).mapped('total'))) for r in self._ne_recibos_confirmados_del_anio().sorted(lambda r: (r.date_to, r.id))]
+        return [(recibo, valor) for recibo, valor in pagos if not self.company_id.currency_id.is_zero(valor)]
+
+    def _ne_intereses_pagados_externos(self):
+        """Los intereses de este año pagados fuera del sistema, digitados en su novedad; 0 sin novedad."""
+        self.ensure_one()
+        entradas = self.input_line_ids.filtered(lambda e: e.code == _INTERESES_PAGADOS_EXTERNOS)
+        negativas = entradas.filtered(lambda e: e.amount < 0)
+        if negativas:
+            raise UserError(_('La novedad «%(novedad)s» de %(empleado)s es lo ya pagado fuera del sistema: no puede ser negativa.', novedad=negativas[0].input_type_id.name, empleado=self.employee_id.name))
+        return sum(entradas.mapped('amount'))
+
+    def _ne_intereses_pagados(self):
+        self.ensure_one()
+        return self.company_id.currency_id.round(sum(valor for _recibo, valor in self._ne_intereses_pagados_en_nominas()) + self._ne_intereses_pagados_externos())
+
+    def _ne_interes_sin_lo_pagado(self, valor_diario, dias):
+        """Para ``CO_CES_INT`` y ``CO_LIQ_INT_CES`` (cantidad = días): el valor por día que deja el total en lo causado menos lo ya pagado en el año, nunca negativo (lo pagado de más no se descuenta solo: CST
+        art. 149). Sin pagos, el valor de la fórmula."""
+        self.ensure_one()
+        pagado = self._ne_intereses_pagados()
+        if not pagado or not dias:
+            return valor_diario
+        return max(self.company_id.currency_id.round(valor_diario * dias) - pagado, 0.0) / dias
+
+    def _ne_textos_intereses_pagados(self):
+        """Aviso del recibo anual o de la liquidación que resta intereses ya pagados: cuánto, de dónde y, si se pagó más de lo causado, el exceso."""
+        self.ensure_one()
+        if not (self.contract_id and self.date_to and self._ne_solo_colombia()):
+            return []
+        if not ((self._ne_es_cesantias_anuales() and self._ne_causa_cesantias()) or (self._ne_es_liquidacion() and self._ne_liq_causa_cesantias())):
+            return []
+        pagado = self._ne_intereses_pagados()
+        if not pagado:
+            return []
+
+        def pesos(valor):
+            return formatLang(self.env, valor, currency_obj=self.currency_id)
+        origenes = ['%s (%s)' % (r.number or r.name, pesos(valor)) for r, valor in self._ne_intereses_pagados_en_nominas()]
+        externo = self._ne_intereses_pagados_externos()
+        if externo:
+            origenes.append(_('fuera del sistema (%s)', pesos(externo)))
+        textos = [_('A %(empleado)s se le restan de los intereses de cesantías %(pagado)s ya pagados en el año: %(origenes)s. Si alguno era de un año anterior, páselo a la novedad «Intereses sobre cesantías de años anteriores» y recalcule.',
+                    empleado=self.employee_id.name, pagado=pesos(pagado), origenes=', '.join(origenes))]
+        fecha = self._ne_fecha_parametros()
+        for codigo, base in _REGLAS_DE_INTERESES.items():
+            interes, cesantias = self.line_ids.filtered(lambda l: l.code == codigo), self.line_ids.filtered(lambda l: l.code == base)
+            if interes and cesantias:
+                causado = self.company_id.currency_id.round(sum(cesantias.mapped('total')) * self._rule_parameter('l10n_co_pct_intereses_cesantias', fecha) / 100
+                                                            / self._rule_parameter('l10n_co_dias_anio_comercial', fecha) * sum(interes.mapped('quantity')))
+                if self.company_id.currency_id.compare_amounts(pagado, causado) > 0:
+                    textos.append(_('A %(empleado)s se le pagaron %(exceso)s de intereses de más (causado %(causado)s, pagado %(pagado)s). El sistema no lo descuenta: sin autorización escrita no hay descuento (CST, artículo 149).',
+                                    empleado=self.employee_id.name, exceso=pesos(pagado - causado), causado=pesos(causado), pagado=pesos(pagado)))
+        return textos
+
+    def _ne_validar_cuenta_intereses_pagados(self):
+        """El pago de intereses del año en la nómina descarga la provisión: si la estructura contabiliza y la provisión tiene cuenta de crédito, la regla del pago debita esa misma cuenta y no tiene cuenta de crédito
+        (con el gasto quedaría dos veces y la provisión sin saldar)."""
+        for recibo in self._ne_solo_colombia():
+            if not recibo.line_ids.filtered(lambda l: l.code == _INTERESES_PAGADOS and not float_is_zero(l.total, precision_digits=2)):
+                continue
+            reglas = recibo.struct_id.rule_ids.with_company(recibo.company_id)
+            regla = reglas.filtered(lambda r: r.code == _INTERESES_PAGADOS)
+            provision = reglas.filtered(lambda r: r.code == 'CO_PROV_INT_CES')
+            if provision.account_credit and not (regla.account_debit == provision.account_credit and not regla.account_credit):
+                raise UserError(_(
+                    'No se puede contabilizar %(recibo)s de %(empleado)s: en la regla «%(regla)s» ponga en «Cuenta de débito» la misma cuenta de crédito de «%(provision)s» (%(cuenta)s) y deje vacía la de crédito, en '
+                    'Nómina > Configuración > Nómina Colombia > Cuentas Contables.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name, regla=regla.name, provision=provision.name,
+                    cuenta=provision.account_credit.display_name))
 
     def _ne_cesantias_provision_externa(self, codigo_provision):
         """Lo provisionado fuera del sistema, digitado en la novedad de la regla de provisión ``codigo_provision``; 0 sin novedad."""
@@ -189,7 +272,10 @@ class HrPayslipCesantias(models.Model):
         if codigo_valor not in result_rules:
             return 0.0
         provisionado = self._ne_cesantias_provisionadas(codigo_provision) + self._ne_cesantias_provision_externa(codigo_provision)
-        return self.company_id.currency_id.round(result_rules[codigo_valor]['total'] - provisionado)
+        liquidado = result_rules[codigo_valor]['total']
+        if codigo_valor in _REGLAS_DE_INTERESES:          # el gasto del año es lo que se paga ahora más lo ya pagado
+            liquidado += self._ne_intereses_pagados()
+        return self.company_id.currency_id.round(liquidado - provisionado)
 
     def _ne_textos_provision_externa(self):
         """Aviso de un recibo anual con meses sin nómina en el sistema y sin las novedades de lo provisionado fuera de él: el ajuste llevaría al gasto lo que ya se hubiera provisionado en otra parte."""
@@ -322,10 +408,13 @@ class HrPayslipCesantias(models.Model):
             if not self._ne_causa_cesantias():
                 return None
             huella = [round(self._ne_cesantias_datos()['base'], 2), self.employee_id.l10n_co_fondo_cesantias_id.id]          # el listado y el asiento llevan el mismo fondo
-            return huella + [round(self._ne_cesantias_provisionadas(codigo), 2) for codigo in ('CO_PROV_CESANTIAS', 'CO_PROV_INT_CES')]
+            pagado = self._ne_intereses_pagados()          # solo con pagos: no cambia la huella de los demás recibos
+            return huella + [round(self._ne_cesantias_provisionadas(codigo), 2) for codigo in ('CO_PROV_CESANTIAS', 'CO_PROV_INT_CES')] + ([pagado] if pagado else [])
         causa = self._ne_liq_causa_cesantias()
         pendientes, _consignadas, sin_recibo = self._ne_liq_ces_anteriores()          # Q-134
         if not (causa or pendientes or sin_recibo):
             return None
         anteriores = [[r.id, round(r.l10n_co_ne_ces_valor, 2)] for r in pendientes]
-        return [round(self._ne_cesantias_datos()['base'], 2) if causa else None, anteriores, self.l10n_co_ne_liq_pagar_ces, self.l10n_co_ne_liq_ces_fuera, list(sin_recibo or ())]
+        pagado = self._ne_intereses_pagados() if causa else 0.0
+        huella = [round(self._ne_cesantias_datos()['base'], 2) if causa else None, anteriores, self.l10n_co_ne_liq_pagar_ces, self.l10n_co_ne_liq_ces_fuera, list(sin_recibo or ())]
+        return huella + ([pagado] if pagado else [])

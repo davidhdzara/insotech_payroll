@@ -108,8 +108,14 @@
         </record>
 
         <record id="input_co_int_ces" model="hr.payslip.input.type">
-            <field name="name">Intereses sobre Cesantías</field>
+            <field name="name">Intereses sobre cesantías del año en curso</field>
             <field name="code">CO_INT_CES</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
+        <record id="input_co_int_ces_ant" model="hr.payslip.input.type">
+            <field name="name">Intereses sobre cesantías de años anteriores</field>
+            <field name="code">CO_INT_CES_ANT</field>
             <field name="country_id" ref="base.co"/>
         </record>
 

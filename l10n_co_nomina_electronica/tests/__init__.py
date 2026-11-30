@@ -221,3 +221,4 @@ from . import test_cesantias_anuales      # Q-78 (.358)
 from . import test_asiento_conservado      # Q-118 (.361)
 from . import test_ausencia_aplazada        # Q-124 (.362)
 from . import test_cesantias_pendientes     # Q-134 (.363)
+from . import test_intereses_cesantias_pagados

@@ -174,7 +174,7 @@ class HrPayslipPromedio(models.Model):
         return _('A %(empleado)s le faltan en el sistema los recibos confirmados de %(meses)s: el promedio de lo variable para %(de_que)s se calcula solo con los meses cargados. '
                  'Confirme esos recibos o digite en «Variables no registradas en el sistema (prima y cesantías)» lo pagado en ellos (0 si no hubo).', empleado=self.employee_id.name, meses=nombres, de_que=de_que)
 
-    @api.depends('struct_id', 'contract_id', 'date_from', 'date_to', 'state', 'credit_note', 'company_id', 'input_line_ids', 'input_line_ids.amount', 'input_line_ids.input_type_id', 'l10n_co_ne_liq_pagar_ces', 'l10n_co_ne_liq_ces_fuera')
+    @api.depends('struct_id', 'contract_id', 'date_from', 'date_to', 'state', 'credit_note', 'company_id', 'input_line_ids', 'input_line_ids.amount', 'input_line_ids.input_type_id', 'line_ids.total', 'l10n_co_ne_liq_pagar_ces', 'l10n_co_ne_liq_ces_fuera')
     def _compute_ne_aviso_variables(self):
         """No lee el ajuste de la compañía. Un parámetro que falta no se calla ni bloquea el formulario: el aviso dice qué falta."""
         for recibo in self:
@@ -190,6 +190,7 @@ class HrPayslipPromedio(models.Model):
                 textos += recibo._ne_textos_provision_externa()          # Q-78
                 if recibo._ne_es_liquidacion():
                     textos += recibo._ne_liq_textos_ces_anteriores()          # Q-134
+                textos += recibo._ne_textos_intereses_pagados()
             except UserError as error:
                 recibo.l10n_co_ne_aviso_variables = error.args[0]
                 continue

@@ -899,7 +899,7 @@ result = inputs['CO_CESANTIAS'].amount
         </record>
 
         <record id="hr_salary_rule_co_int_cesantias" model="hr.salary.rule">
-            <field name="name">Intereses sobre Cesantías</field>
+            <field name="name">Intereses sobre cesantías del año en curso</field>
             <field name="code">CO_INT_CES</field>
             <field name="l10n_co_ne_ajustable" eval="False"/>
             <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
@@ -913,10 +913,34 @@ result = inputs['CO_CESANTIAS'].amount
             <field name="condition_python">result = inputs.get('CO_INT_CES') and inputs.get('CO_INT_CES').amount > 0</field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
+# Intereses del AÑO EN CURSO (el recibo anual y la liquidación los restan).
 # Traslada al recibo el valor de intereses sobre cesantías ya calculado
 # como input -- ver CO_LIQ_INT_CES en hr_payroll_structure_special_data.xml
 # y la provisión mensual en hr_provision.py (esta regla no recalcula).
 result = inputs['CO_INT_CES'].amount
+            </field>
+            <field name="appears_on_payslip" eval="True"/>
+            <field name="l10n_co_ne_dian_concept">InteresesCesantias</field>
+            <field name="l10n_co_ugpp_payment_type">tp_prestaciones</field>
+        </record>
+
+        <record id="hr_salary_rule_co_int_cesantias_ant" model="hr.salary.rule">
+            <field name="name">Intereses sobre cesantías de años anteriores</field>
+            <field name="code">CO_INT_CES_ANT</field>
+            <field name="l10n_co_ne_ajustable" eval="False"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="sequence">73</field>
+            <field name="category_id" ref="hr_salary_rule_category_prestaciones"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_nomina"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">result = inputs.get('CO_INT_CES_ANT') and inputs.get('CO_INT_CES_ANT').amount > 0</field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+# Intereses de un año anterior pagados en esta nómina (p. ej. liquidados fuera del sistema): no se restan de los de este año.
+result = inputs['CO_INT_CES_ANT'].amount
             </field>
             <field name="appears_on_payslip" eval="True"/>
             <field name="l10n_co_ne_dian_concept">InteresesCesantias</field>

@@ -2140,6 +2140,7 @@ class HrPayslip(models.Model):
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_fondo_de_cesantias()       # Q-78
         colombia._ne_validar_cuentas_de_cesantias()          # Q-78
         colombia._ne_validar_cuentas_de_cesantias_anteriores()          # Q-134
+        colombia._ne_validar_cuenta_intereses_pagados()
         colombia._ne_validar_pacto_no_salarial()
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
