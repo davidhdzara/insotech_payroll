@@ -448,10 +448,11 @@ class TestCesantiasAnuales(MontajeRetencionMes):
 
         for xmlid in ('hr_payroll_dashboard_warning_co_cesantias_intereses', 'hr_payroll_dashboard_warning_co_cesantias_consignacion'):
             with self.subTest(aviso=xmlid):
-                locales = {}
-                safe_eval(self.env.ref('l10n_co_nomina_electronica.%s' % xmlid).evaluation_code, {'self': self.env['hr.payslip'], 'date': FechaFija()}, locales, mode='exec', nocopy=True)
-                self.assertGreaterEqual(locales['warning_count'], 1)
-                self.assertIn(recibo, self.env['hr.payslip'].search(locales['warning_action']['domain']))
+                # v19: ``safe_eval`` ya no tiene ``nocopy``; el nativo pasa UN solo diccionario con ``warning_count`` en 0 y lee de él el resultado (``hr_payroll`` ``get_dashboard_warnings``).
+                contexto = {'self': self.env['hr.payslip'], 'date': FechaFija(), 'warning_count': 0}
+                safe_eval(self.env.ref('l10n_co_nomina_electronica.%s' % xmlid).evaluation_code, contexto, mode='exec')
+                self.assertGreaterEqual(contexto['warning_count'], 1)
+                self.assertIn(recibo, self.env['hr.payslip'].search(contexto['warning_action']['domain']))
 
     def test_ajustar_las_cesantias_arrastra_intereses_ajuste_de_provision_y_listado(self):
         contrato = self._trabajador()
