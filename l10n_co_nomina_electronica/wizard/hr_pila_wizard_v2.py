@@ -794,15 +794,14 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
         # Detectar novedades del período
         novedades = self._detect_novedades(payslip, payslips)
 
-        # Indicador de exoneración parafiscales (Art. 114-1 ET, Ley 1607/2012)
-        # -- mismo criterio centralizado que usan las reglas salariales
-        # CO_SENA_CIA/CO_ICBF_CIA/CO_SALUD_CIA, para que PILA y nómina no
-        # puedan divergir para el mismo empleado.
         ibc_sln = min(consolidado.ibc_sln, ibc_sp)
         dias_sln = min(consolidado.dias_sln, dias_sp)
-        # La base SLN no es remuneracion devengada: no cuenta para el umbral de exoneracion.
-        exonerado = 'S' if self.company_id._is_exonerado_parafiscales(
-            ibc_sp - ibc_sln, payslip._ne_fecha_parametros()) else 'N'
+        # Exoneración del art. 114-1 E.T.: la misma decisión por trabajador y mes que las reglas CO_SALUD_CIA, CO_SENA_CIA y CO_ICBF_CIA. Exonerado: campo 76 «S», salud con la tarifa del trabajador y SENA e
+        # ICBF en cero (Res. 2388/2016, anexo 2, campos 54, 66 a 69 y 76).
+        exonerado = 'S' if payslip._ne_exonerado_114_1() else 'N'
+        if exonerado == 'S':
+            tarifa_eps = _p('l10n_co_pct_salud_empleado') / 100
+            tarifa_sena = tarifa_icbf = 0.0
 
         # Cálculos de aportes
         # Sobre el IBC consolidado (lo que realmente se paga en la planilla). Las lineas de
