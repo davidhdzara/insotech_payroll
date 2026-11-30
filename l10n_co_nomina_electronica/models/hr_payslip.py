@@ -1792,10 +1792,24 @@ class HrPayslip(models.Model):
         'contract_educacion': ('contract_id', 'l10n_co_ne_educacion_partner_id'),
     }
 
-    def _ne_repartos_tercero(self, line):
+    _NE_ORIGENES_DE_VARIOS = ('distribution', 'liquidation_cesantias')
+
+    def _ne_contacto_del_empleado(self):
+        contacto = self.employee_id.work_contact_id
+        if not contacto:
+            raise UserError(_(
+                'No se puede generar el asiento de la nómina «%(nomina)s»: %(empleado)s no tiene contacto de trabajo, que es el '
+                'tercero de sus líneas. Complete el correo o el móvil de trabajo en su ficha para que se cree.',
+                nomina=self.display_name, empleado=self.employee_id.name))
+        return contacto
+
+    def _ne_repartos_tercero(self, line, origen=None):
         """[(partner, peso)] del tercero de una linea de nomina segun el
-        origen configurado en su regla. Sin tercero resoluble: UserError."""
-        origen = line.salary_rule_id.l10n_co_tercero_origen
+        origen configurado en su regla (``origen``: el del lado del asiento;
+        sin el, el de la cuenta por pagar). Sin tercero resoluble: UserError."""
+        origen = origen or line.salary_rule_id.l10n_co_tercero_origen
+        if origen == 'employee':
+            return [(self._ne_contacto_del_empleado(), 1.0)]
         if origen == 'distribution':
             filas = self.env['l10n.co.payslip.tercero'].sudo().search([
                 ('slip_id', '=', self.id), ('rule_code', '=', line.code)])
@@ -1853,6 +1867,15 @@ class HrPayslip(models.Model):
             con_cuenta = reglas.filtered(lambda r: r.account_debit or r.account_credit)
             nativa = con_cuenta.filtered(lambda r: r.code == 'NET')
             del_modulo = con_cuenta.filtered(lambda r: r.code in recibo._NE_NETO_CODES)
+            cuentas_neto = nativa.account_debit | nativa.account_credit
+            ajenas = (con_cuenta - nativa - del_modulo).filtered(lambda r: (r.account_debit | r.account_credit) & cuentas_neto)
+            if ajenas:          # Q-45: el neto se identifica por esa cuenta y el empleado (``_ne_lineas_del_neto``)
+                raise UserError(_(
+                    'La cuenta del neto de la estructura "%(estructura)s" de la compañía "%(compania)s" la usan también otras reglas: '
+                    '%(reglas)s. El neto se identifica por esa cuenta (botón «Pagar» y fecha de pago): ponga en esas reglas otra cuenta '
+                    '(Nómina > Configuración > Nómina Colombia > Cuentas Contables).',
+                    estructura=recibo.struct_id.name, compania=recibo.company_id.name,
+                    reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in ajenas)))
             if nativa and del_modulo:
                 raise UserError(_(
                     'La cuenta del neto está configurada en DOS reglas de la estructura "%(estructura)s" de la compañía '
@@ -1863,39 +1886,55 @@ class HrPayslip(models.Model):
                     nativa=nativa[0].code, nombre_nativa=nativa[0].name,
                     modulo=del_modulo[0].code, nombre_modulo=del_modulo[0].name))
 
+    def _ne_origen_y_tercero(self, line, account_id):
+        """Q-45: (origen, tercero) de la línea del asiento que ``line`` lleva a ``account_id``. El neto es del empleado (también al
+        agrupar por lote). Sin origen, el tercero del nativo. Con varios terceros (embargos, libranzas, cesantías anteriores) el
+        tercero es ``None``: la línea sale sola y ``_prepare_slip_lines`` la parte."""
+        if line.code == 'NET':
+            return 'employee', self._ne_contacto_del_empleado().id
+        origen = line.salary_rule_id.with_company(self.company_id)._l10n_co_origen_de_la_cuenta(account_id)
+        if not origen:
+            return False, line.partner_id.id
+        if origen in self._NE_ORIGENES_DE_VARIOS:
+            return origen, None
+        return origen, self._ne_repartos_tercero(line, origen)[0][0].id
+
+    def _prepare_line_values(self, line, account_id, date, debit, credit):
+        valores = super()._prepare_line_values(line, account_id, date, debit, credit)
+        if self._ne_solo_colombia():
+            origen, tercero = self._ne_origen_y_tercero(line, account_id)
+            if tercero is None:
+                valores['_ne_reparto'] = (line.id, origen)          # lo consume y lo quita ``_prepare_slip_lines``
+            else:
+                valores['partner_id'] = tercero
+        return valores
+
+    def _get_existing_lines(self, line_ids, line, account_id, debit, credit):
+        """Q-45: el nativo suma en una misma línea del asiento lo de igual nombre, cuenta, signo y analítica; en Colombia además
+        tiene que ser del mismo tercero (así el asiento por tercero sirve también agrupando por lote)."""
+        iguales = super()._get_existing_lines(line_ids, line, account_id, debit, credit)
+        if not self._ne_solo_colombia():
+            return iguales
+        tercero = self._ne_origen_y_tercero(line, account_id)[1]
+        if tercero is None:
+            return iter(())
+        return (e for e in iguales if '_ne_reparto' not in e and (e.get('partner_id') or False) == (tercero or False))
+
     def _prepare_slip_lines(self, date, line_ids):
         self._ne_validar_cuenta_neto()
         self._ne_validar_cuentas_reintegro()
-        new_lines = super()._prepare_slip_lines(date, line_ids)
         precision = self.company_id.currency_id.decimal_places
-        procesadas = []
-        for line in self.line_ids.filtered(lambda l: l.category_id):
-            regla = line.salary_rule_id
-            if not regla.l10n_co_tercero_origen or not line.total:
+        resultado = []
+        for entrada in super()._prepare_slip_lines(date, line_ids):
+            marca = entrada.pop('_ne_reparto', None)
+            if not marca:
+                resultado.append(entrada)
                 continue
-            cuenta = regla._l10n_co_cuenta_pasivo()
-            if not cuenta:
-                continue
-            if self.company_id.batch_payroll_move_lines:
-                raise UserError(_(
-                    'El asiento por tercero no es compatible con el ajuste '
-                    '"Agrupar líneas de asiento de nómina" (lote). '
-                    'Desactívelo para generar asientos de la nomina "%s".',
-                    self.display_name))
-            nombre = line.name if regla.split_move_lines else regla.name
-            candidatas = [
-                e for e in new_lines
-                if e['name'] == nombre and e['account_id'] == cuenta.id
-                and id(e) not in procesadas]
-            if not candidatas:
-                continue  # monto neteado a cero por el nativo
-            entrada = candidatas[0]
-            reparto = self._ne_repartos_tercero(line)
-            pesos = sum(p for _p, p in reparto)
+            reparto = self._ne_repartos_tercero(self.env['hr.payslip.line'].browse(marca[0]), marca[1])
+            pesos = sum(peso for _partner, peso in reparto)
             if not pesos:
+                resultado.append(entrada)
                 continue
-            posicion = new_lines.index(entrada)
-            nuevas = []
             acum_d = acum_c = 0.0
             for i, (partner, peso) in enumerate(reparto):
                 nueva = dict(entrada, partner_id=partner.id)
@@ -1909,10 +1948,8 @@ class HrPayslip(models.Model):
                     nueva['credit'] = round(entrada['credit'] * peso / pesos, precision)
                 acum_d += nueva['debit']
                 acum_c += nueva['credit']
-                nuevas.append(nueva)
-                procesadas.append(id(nueva))
-            new_lines[posicion:posicion + 1] = nuevas
-        return new_lines
+                resultado.append(nueva)
+        return resultado
 
     # ──────────────────────────────────────────────────────────────────
     # C-24: no se confirma un recibo cuyas líneas no corresponden a sus datos («hoja al día», doc 106 §13)

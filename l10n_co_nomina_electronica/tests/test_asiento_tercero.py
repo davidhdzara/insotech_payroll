@@ -86,7 +86,7 @@ class TestAsientoTercero(TransactionCase):
         self.assertEqual(len(gasto), 1)
         self.assertEqual(len(pasivo), 1)
         self.assertAlmostEqual(gasto[0]['debit'], 52200.0)
-        self.assertFalse(gasto[0]['partner_id'])          # el gasto no lleva tercero
+        self.assertEqual(gasto[0]['partner_id'], self.arl.id)          # Q-45: el gasto del aporte también va con la entidad
         self.assertAlmostEqual(pasivo[0]['credit'], 52200.0)
         self.assertEqual(pasivo[0]['partner_id'], self.arl.id)
 
@@ -129,12 +129,32 @@ class TestAsientoTercero(TransactionCase):
         with self.assertRaises(UserError):
             self.slip._prepare_slip_lines(self.slip.date_to, [])
 
-    def test_modo_lote_con_tercero_da_error(self):
+    def test_modo_lote_con_tercero_ya_no_se_detiene(self):
+        """Q-45: las líneas del lote se separan por tercero, así que el ajuste nativo de agrupar ya es compatible."""
         self.company.batch_payroll_move_lines = True
         self._linea(self.regla_arl, 52200.0)
-        with self.assertRaises(UserError) as e:
-            self.slip._prepare_slip_lines(self.slip.date_to, [])
-        self.assertIn('lote', str(e.exception))
+        self.assertEqual(self._entradas(self.pasivo_aportes)[0]['partner_id'], self.arl.id)
+
+    def test_reparto_con_cuenta_de_debito_y_de_credito_cada_lado_con_su_tercero(self):
+        otra = self.env['account.account'].create({
+            'code': '237998', 'name': 'Entidades por pagar prueba', 'account_type': 'liability_current',
+            'company_ids': [(6, 0, [self.company.id])]})
+        self.regla_lib.write({'account_credit': otra.id, 'l10n_co_tercero_origen_debito': 'employee'})
+        self._linea(self.regla_lib, -300000.0)
+        self._reparto([(self.banco1, 200000.0), (self.banco2, 100000.0)])
+        lineas = self.slip._prepare_slip_lines(self.slip.date_to, [])
+        debito = [l for l in lineas if l['account_id'] == self.pasivo_ded.id]
+        credito = [l for l in lineas if l['account_id'] == otra.id]
+        self.assertEqual([l['partner_id'] for l in debito], [self.slip.employee_id.work_contact_id.id])
+        self.assertEqual({l['partner_id'] for l in credito}, {self.banco1.id, self.banco2.id})
+        self.assertAlmostEqual(sum(l['debit'] for l in lineas), sum(l['credit'] for l in lineas), places=2)
+
+    def test_en_una_compania_no_colombiana_el_asiento_es_el_nativo(self):
+        self._linea(self.regla_arl, 52200.0)
+        self.company.country_id = self.env.ref('base.mx')
+        lineas = self.slip._prepare_slip_lines(self.slip.date_to, [])
+        self.assertTrue(lineas)
+        self.assertFalse([l for l in lineas if l.get('partner_id') or '_ne_reparto' in l])
 
     def test_regla_sin_origen_no_lleva_tercero(self):
         self.regla_arl.l10n_co_tercero_origen = False
