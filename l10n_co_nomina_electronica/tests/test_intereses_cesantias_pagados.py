@@ -149,7 +149,7 @@ class TestInteresesCesantiasPagados(test_cesantias_anuales.TestCesantiasAnuales)
         self.assertAlmostEqual(self._total(liquidacion, 'CO_LIQ_INT_CES'), 40000.0, delta=1.0)
         self.assertEqual(liquidacion.line_ids.filtered(lambda l: l.code == 'CO_LIQ_INT_CES').quantity, 180.0)
         self.assertIn('ya pagados en el año', self._aviso(liquidacion))
-        liquidacion.unlink()          # un borrador anterior del mes detendría el cálculo del siguiente
+        liquidacion.action_payslip_cancel()          # otro recibo sin confirmar del mes detendría el cálculo del siguiente
         con_externo = self._liquidacion(contrato, novedades=[(_EXTERNO, 40000.0)])
         self.assertAlmostEqual(self._total(con_externo, 'CO_LIQ_INT_CES'), 0.0, delta=0.01)
 
