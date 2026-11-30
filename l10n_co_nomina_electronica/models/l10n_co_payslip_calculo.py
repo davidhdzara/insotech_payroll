@@ -134,7 +134,31 @@ class L10nCoPayslipCalculo(models.Model):
             if clave == 'bases':
                 valores.extend(self._fila_del_exceso(recibo, siguiente))
         valores.extend(self._filas_del_promedio(recibo, siguiente))
+        valores.extend(self._filas_de_la_prima_por_tramos(recibo, siguiente))
         valores.extend(self._filas_de_cesantias_anteriores(recibo, siguiente))          # Q-134
+        return valores
+
+    @api.model
+    def _filas_de_la_prima_por_tramos(self, recibo, siguiente):
+        """Con cambio de sueldo fijo en el periodo de la prima: cada tramo (fechas, sueldo, auxilio y días) y la base promediada. Fuera del cálculo, solo si la hoja está al día."""
+        try:
+            detalle = recibo._ne_prima_fija()
+            if not detalle['cambia']:
+                return []
+            if not (recibo.env.context.get('ne_calculando') or (recibo.l10n_co_ne_huella_calculo and recibo.l10n_co_ne_huella_calculo == recibo._ne_huella_calculo())):
+                return []
+        except UserError:
+            return []
+
+        def fila(nombre, valor, **extra):
+            return dict({'slip_id': recibo.id, 'sequence': siguiente(), 'quantity': 1.0, 'rate': 100.0, 'amount': valor, 'total': valor, 'name': nombre}, **extra)
+        valores = [{'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section', 'name': _('Base de la prima por sueldo (promedio proporcional por días)')}]
+        for tramo in detalle['tramos']:
+            fechas = {'desde': format_date(self.env, tramo['desde']), 'hasta': format_date(self.env, tramo['hasta'])}
+            valores.append(fila(_('Sueldo del %(desde)s al %(hasta)s (días)', **fechas), tramo['sueldo'], quantity=tramo['dias'], total=tramo['sueldo'], unidad='dias'))
+            if tramo['auxilio']:
+                valores.append(fila(_('Auxilio de transporte del %(desde)s al %(hasta)s', **fechas), tramo['auxilio']))
+        valores.append(fila(_('Base fija de la prima (sueldo y auxilio promediados)'), detalle['base']))
         return valores
 
     @api.model
