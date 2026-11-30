@@ -21,6 +21,7 @@ _SECCIONES = {
     'prestaciones': 'devengados', 'vacaciones': 'devengados', 'incapacidades': 'devengados',
     'reintegros': 'devengados',          # Q-96: «Reintegro» a favor del trabajador
     'cesantias_fondo': 'devengados',     # Q-78 (.358): cesantías anuales que se consignan al fondo (devengado fuera del neto)
+    'cesantias_pagadas': 'devengados',   # Q-134 (.363): cesantías de años anteriores que paga la liquidación (en el neto, fuera del devengado)
     'deducciones': 'deducciones', 'seguridad_social_emp': 'deducciones',
     'seguridad_social_cia': 'costo_empresa', 'provisiones': 'costo_empresa',
     'acumuladores_internos': 'bases',      # .294 (pieza 4a): los acumuladores son la sección «Bases» de «Cálculo del salario»

@@ -483,6 +483,31 @@ result_qty = payslip._ne_dias_de_cesantias()
             <field name="l10n_co_ugpp_payment_type">tp_prestaciones</field>
         </record>
 
+        <!-- ==================== CO_LIQ_CES_ANT ==================== -->
+        <record id="hr_salary_rule_co_liq_ces_ant" model="hr.salary.rule">
+            <field name="name">Cesantías de años anteriores sin consignar</field>
+            <field name="code">CO_LIQ_CES_ANT</field>
+            <field name="sequence">32</field>
+            <field name="category_id" ref="hr_salary_rule_category_cesantias_pagadas"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_liquidacion"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">
+# Q-134: solo si se marcó «Pagar al trabajador las cesantías sin consignar» y hay recibos anuales de años anteriores sin fecha de consignación.
+result = payslip._ne_liq_ces_anteriores_valor() > 0
+            </field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+# El valor de esos recibos anuales (Ley 50/1990 art. 99 num. 4). Sin intereses (son del recibo anual), sin retención, sin IBC y sin concepto DIAN (se informaron en el documento de diciembre).
+result = payslip._ne_liq_ces_anteriores_valor()
+            </field>
+            <field name="l10n_co_ne_ajustable" eval="False"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="appears_on_payslip" eval="True"/>
+        </record>
+
         <!-- ==================== CO_LIQ_INT_CES ==================== -->
         <record id="hr_salary_rule_co_liq_int_ces" model="hr.salary.rule">
             <field name="name">Intereses sobre Cesantias</field>
@@ -1129,7 +1154,8 @@ result = -payslip._ne_liq_libranzas_calcular(result_rules, _legal)
 # CO_PRIMA_NETO mas arriba.
 # E-8 (H-QA-025): neto = suma de las lineas REDONDEADAS (como las guarda Odoo y las lee el asiento), no la suma
 # exacta de categories: ver HrPayslip._ne_neto_redondeado.
-result = payslip._ne_neto_redondeado(result_rules, 'DEV')
+# Q-134: las cesantías de años anteriores que la liquidación paga se suman al neto (no son devengado del periodo).
+result = payslip._ne_redondear_moneda(payslip._ne_neto_redondeado(result_rules, 'DEV') + payslip._ne_suma_lineas_redondeadas(result_rules, 'CES_PAGO_ANT'))
             </field>
             <field name="appears_on_payslip" eval="True"/>
         </record>

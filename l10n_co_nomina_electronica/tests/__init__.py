@@ -222,3 +222,4 @@ from . import test_retencion_prima_retiro   # Q-127 y Q-125
 from . import test_cesantias_anuales
 from . import test_asiento_conservado
 from . import test_ausencia_aplazada
+from . import test_cesantias_pendientes

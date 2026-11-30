@@ -159,7 +159,7 @@ class HrPayslipPromedio(models.Model):
         self.ensure_one()
         anual = self._ne_es_cesantias_anuales()
         if anual or self._ne_es_liquidacion():
-            if not (self.version_id and self.date_to and self._ne_solo_colombia() and (self._ne_causa_cesantias() if anual else not self.version_id.sudo().l10n_co_ne_integral_salary and self._ne_regimen_cotizante()['causa_prestaciones'])):
+            if not (self.version_id and self.date_to and self._ne_solo_colombia() and (self._ne_causa_cesantias() if anual else self._ne_liq_causa_cesantias())):
                 return [], False
             variable, de_que = self._ne_cesantias_datos()['variable'], _('las cesantías (CST, artículo 253)')
         else:
@@ -174,7 +174,7 @@ class HrPayslipPromedio(models.Model):
         return _('A %(empleado)s le faltan en el sistema los recibos confirmados de %(meses)s: el promedio de lo variable para %(de_que)s se calcula solo con los meses cargados. '
                  'Confirme esos recibos o digite en «Variables no registradas en el sistema (prima y cesantías)» lo pagado en ellos (0 si no hubo).', empleado=self.employee_id.name, meses=nombres, de_que=de_que)
 
-    @api.depends('struct_id', 'version_id', 'date_from', 'date_to', 'state', 'credit_note', 'company_id', 'input_line_ids', 'input_line_ids.amount', 'input_line_ids.input_type_id')
+    @api.depends('struct_id', 'version_id', 'date_from', 'date_to', 'state', 'credit_note', 'company_id', 'input_line_ids', 'input_line_ids.amount', 'input_line_ids.input_type_id', 'l10n_co_ne_liq_pagar_ces', 'l10n_co_ne_liq_ces_fuera')
     def _compute_ne_aviso_variables(self):
         """No lee el ajuste de la compañía. Un parámetro que falta no se calla ni bloquea el formulario: el aviso dice qué falta."""
         for recibo in self:
@@ -188,6 +188,8 @@ class HrPayslipPromedio(models.Model):
                 meses, de_que = recibo._ne_meses_faltantes_del_variable()
                 textos = [recibo._ne_texto_meses_del_variable(meses, de_que)] if meses else []
                 textos += recibo._ne_textos_provision_externa()          # Q-78
+                if recibo._ne_es_liquidacion():
+                    textos += recibo._ne_liq_textos_ces_anteriores()          # Q-134
             except UserError as error:
                 recibo.l10n_co_ne_aviso_variables = error.args[0]
                 continue

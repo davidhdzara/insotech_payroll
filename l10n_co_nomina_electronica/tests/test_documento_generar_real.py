@@ -137,6 +137,26 @@ class TestDocumentoGenerarReal(TransactionCase):
         self.assertEqual([f.text for f in raiz.findall('.//{*}FechaPago')], ['2025-12-31'])
         self.assertAlmostEqual(float(raiz.findtext('.//{*}ComprobanteTotal')), ces + intereses, delta=0.01)
 
+    def test_la_liquidacion_que_paga_cesantias_anteriores_no_las_reporta_otra_vez(self):
+        """Q-134: la línea que paga lo no consignado de 2025 va al neto del recibo, no al XML de marzo, y la conciliación la descuenta."""
+        self.empleado.l10n_co_fondo_cesantias_id = self.env['res.partner'].create({'name': 'Fondo XML', 'l10n_co_entity_type': 'cesantias'})
+        valores = {'employee_id': self.empleado.id, 'version_id': self.contrato.id, 'company_id': self.company.id}
+        anual = self.env['hr.payslip'].create(dict(valores, name='Cesantías 2025', date_from=date(2025, 1, 1), date_to=date(2025, 12, 31),
+                                                   struct_id=self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias').id))
+        anual.compute_sheet()
+        confirmar_a_mano(anual)
+        liquidacion = self.env['hr.payslip'].create(dict(valores, name='Liquidación marzo', date_from=self.contrato.contract_date_start, date_to=date(2026, 3, 31), l10n_co_ne_liq_pagar_ces=True,
+                                                         struct_id=self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_liquidacion').id))
+        liquidacion.compute_sheet()
+        pagado = sum(liquidacion.line_ids.filtered(lambda l: l.code == 'CO_LIQ_CES_ANT').mapped('total'))
+        self.assertGreater(pagado, 0.0)
+        confirmar_a_mano(liquidacion, 'paid', paid_date=date(2026, 3, 31))
+        documento = self._documento_de(self.recibos | liquidacion)
+        self.assertFalse(documento._ne_conciliar_comprobantes())
+        raiz = etree.fromstring(self._xml_valido(documento))
+        netos = sum(r._ne_desglose()['neto'] for r in self.recibos | liquidacion)
+        self.assertAlmostEqual(float(raiz.findtext('.//{*}ComprobanteTotal')), netos - pagado, delta=1.0)
+
     def test_las_cesantias_anuales_van_en_diciembre_con_la_fecha_del_recibo(self):
         self._cesantias_en_diciembre('recibo')
 

@@ -58,7 +58,8 @@ class HrPayslipCesantias(models.Model):
     @api.model
     def _ne_accion_consignacion_cesantias(self, recibos=None):
         """El listado por fondo de lo que se consigna (menú Reportes Colombia y aviso del panel); se exporta con la exportación de la lista."""
-        recibos = self._ne_cesantias_confirmadas() if recibos is None else recibos
+        if recibos is None:
+            recibos = self._ne_cesantias_confirmadas().filtered(lambda r: not r._ne_ces_pagadas_por())          # Q-134: las que pagó una liquidación ya no se consignan
         modulo = 'l10n_co_nomina_electronica.'
         return {
             'type': 'ir.actions.act_window', 'name': _('Consignación de cesantías'), 'res_model': 'hr.payslip', 'view_mode': 'list,form',
@@ -68,14 +69,14 @@ class HrPayslipCesantias(models.Model):
 
     @api.model
     def _ne_cesantias_por_atender(self, hoy):
-        """``(intereses, consignar)`` para los avisos del panel de Nómina: recibos confirmados cuyos intereses no figuran pagados (se pagan en enero, Ley 50/1990 art. 99 num. 2) y recibos cuyo plazo de consignación al
-        fondo (parámetro ``l10n_co_cesantias_plazo_consignacion``: mes y día del año siguiente, num. 3) no ha vencido en ``hoy``. El sistema no registra la consignación: ese aviso se apaga al vencer el plazo."""
+        """``(intereses, consignar)`` para los avisos del panel de Nómina: recibos confirmados cuyos intereses no figuran pagados (se pagan en enero, Ley 50/1990 art. 99 num. 2) y recibos sin fecha de consignación (ni
+        pagados por una liquidación) cuyo plazo para consignar al fondo (parámetro ``l10n_co_cesantias_plazo_consignacion``: mes y día del año siguiente, num. 3) no ha vencido en ``hoy``."""
         recibos = self._ne_cesantias_confirmadas()
         intereses = recibos.filtered(lambda r: r.state == 'validated' and any(l.total for l in r.line_ids if l.code == 'CO_CES_INT'))
         consignar = self.browse()
         if recibos:
             mes, dia = self.env['hr.rule.parameter']._get_parameter_from_code('l10n_co_cesantias_plazo_consignacion', hoy)
-            consignar = recibos.filtered(lambda r: hoy <= date(r.date_to.year + 1, mes, dia))
+            consignar = recibos.filtered(lambda r: hoy <= date(r.date_to.year + 1, mes, dia) and not r.l10n_co_ne_ces_consignada_el and not r._ne_ces_pagadas_por())
         return intereses, consignar
 
     # ── qué recibo es de cesantías ──
@@ -210,8 +211,11 @@ class HrPayslipCesantias(models.Model):
         if not (self._ne_es_cesantias_anuales() and self.version_id and self.date_to and self._ne_solo_colombia() and self._ne_causa_cesantias()):
             return []
         variable = self._ne_cesantias_datos()['variable']
+        if not variable:          # el aprendiz que causa cesantías no promedia lo variable, pero su provisión sí puede estar fuera
+            fin = self._ne_fin_de_cesantias()
+            variable = self._ne_promedio_variable(max(self.version_id.sudo().contract_date_start, date(fin.year, 1, 1)), fin, 'l10n_co_ne_base_prima_cesantias', _NOVEDAD_VARIABLES, incluir_mes_final=True)
         digitadas = set(self.input_line_ids.mapped('code'))
-        if not variable or not variable['faltan'] or set(_PROVISION_EXTERNA.values()) <= digitadas:
+        if not variable['faltan'] or set(_PROVISION_EXTERNA.values()) <= digitadas:
             return []
         tipos = self.env['hr.payslip.input.type'].search([('code', 'in', sorted(_PROVISION_EXTERNA.values()))], order='code')
         return [_('Hay meses sin nómina en el sistema: digite en %(novedades)s lo que ya esté provisionado fuera de él (0 si nada). Sin ese dato el ajuste lleva al gasto todo lo que no esté provisionado aquí.',
@@ -317,6 +321,11 @@ class HrPayslipCesantias(models.Model):
                     reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in malas), estructura=recibo.struct_id.name, compania=recibo.company_id.name))
 
     # ── huella del cálculo (C-24) ──
+    def _ne_liq_causa_cesantias(self):
+        """La liquidación calcula cesantías del año en curso (como siempre): ni salario integral ni etapa que no cause prestaciones."""
+        self.ensure_one()
+        return bool(self.version_id) and not self._ne_version_de_cesantias().l10n_co_ne_integral_salary and self._ne_regimen_cotizante()['causa_prestaciones']
+
     def _ne_cesantias_huella(self):
         """Lo que un recibo de cesantías (o la liquidación) lee de otros recibos para las cesantías; ``None`` en los demás."""
         self.ensure_one()
@@ -326,11 +335,11 @@ class HrPayslipCesantias(models.Model):
         if anual:
             if not self._ne_causa_cesantias():
                 return None
-        elif self._ne_version_de_cesantias().l10n_co_ne_integral_salary or not self._ne_regimen_cotizante()['causa_prestaciones']:
+            huella = [round(self._ne_cesantias_datos()['base'], 2), self.employee_id.l10n_co_fondo_cesantias_id.id]          # el listado y el asiento llevan el mismo fondo
+            return huella + [round(self._ne_cesantias_provisionadas(codigo), 2) for codigo in ('CO_PROV_CESANTIAS', 'CO_PROV_INT_CES')]
+        causa = self._ne_liq_causa_cesantias()
+        pendientes, _consignadas, sin_recibo = self._ne_liq_ces_anteriores()          # Q-134
+        if not (causa or pendientes or sin_recibo):
             return None
-        datos = self._ne_cesantias_datos()
-        huella = [round(datos['base'], 2)]
-        if anual:
-            huella.append(self.employee_id.l10n_co_fondo_cesantias_id.id)          # el listado y el asiento llevan el mismo fondo
-            huella += [round(self._ne_cesantias_provisionadas(codigo), 2) for codigo in ('CO_PROV_CESANTIAS', 'CO_PROV_INT_CES')]
-        return huella
+        anteriores = [[r.id, round(r.l10n_co_ne_ces_valor, 2)] for r in pendientes]
+        return [round(self._ne_cesantias_datos()['base'], 2) if causa else None, anteriores, self.l10n_co_ne_liq_pagar_ces, self.l10n_co_ne_liq_ces_fuera, list(sin_recibo or ())]
