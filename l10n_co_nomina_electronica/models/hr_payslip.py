@@ -1180,7 +1180,7 @@ class HrPayslip(models.Model):
                 raise UserError(_(
                     'No se puede calcular ni confirmar «%(recibo)s» de %(empleado)s: tiene la novedad «%(novedad)s» por %(dias)s día(s). Los días de ausencia se toman solo de Ausencias: con la novedad se pagaría o no se '
                     'descontaría el sueldo de esos días. Registre y apruebe la ausencia con sus fechas (si ya está, no la repita), quite la novedad y use «Recalcular la hoja entera». Si el periodo ya está pagado: el '
-                    'administrador de nómina cancela primero ese recibo (sin reembolso), después se registra la ausencia —si ya la había registrado sobre ese periodo, rechácela y regístrela de nuevo— y se hace un recibo nuevo. %(permiso)s',
+                    'administrador de nómina quita primero el pago de ese recibo (botón «Sin pagar») y luego lo cancela (sin reembolso), después se registra la ausencia —si ya la había registrado sobre ese periodo, rechácela y regístrela de nuevo— y se hace un recibo nuevo. %(permiso)s',
                     recibo=recibo._ne_referencia(), empleado=recibo.employee_id.name, novedad=primera.input_type_id.name, dias='%g' % dias,
                     permiso=recibo._ne_aviso_permiso_contable()))
 

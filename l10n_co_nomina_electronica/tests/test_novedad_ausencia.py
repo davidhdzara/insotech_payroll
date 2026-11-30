@@ -72,7 +72,7 @@ class TestNovedadAusencia(test_retefuente_mes.MontajeRetencionMes):
                 texto = str(detenido.exception)
                 self.assertIn(SOLO_AUSENCIAS, texto)
                 self.assertIn('«%s» por 3 día(s)' % recibo.input_line_ids.input_type_id.name, texto)
-                self.assertIn('cancela primero ese recibo (sin reembolso)', texto)
+                self.assertIn('quita primero el pago de ese recibo (botón «Sin pagar») y luego lo cancela (sin reembolso)', texto)
                 self.assertIn('permiso de Contabilidad', texto)
                 self.assertFalse(recibo.line_ids)
 
@@ -101,6 +101,7 @@ class TestNovedadAusencia(test_retefuente_mes.MontajeRetencionMes):
     # ── corregir un periodo ya pagado ────────────────────────────────
     def test_cancelar_el_recibo_pagado_registrar_la_ausencia_y_hacer_uno_nuevo(self):
         original = self._pagado_con_novedad()
+        original.action_payslip_unpaid()          # v19: un recibo pagado no se cancela sin quitar antes el pago
         original.action_payslip_cancel()
         self._registrar(original.version_id)
         self._comprobar_corregido(self._mensual(contrato=original.version_id))
@@ -111,6 +112,7 @@ class TestNovedadAusencia(test_retefuente_mes.MontajeRetencionMes):
         bloqueada = self._registrar(contrato)
         self.assertEqual(bloqueada.payslip_state, 'blocked', 'Premisa: registrada sobre un periodo pagado')
         bloqueada.action_refuse()
+        original.action_payslip_unpaid()
         original.action_payslip_cancel()
         self.assertEqual(self._registrar(contrato).payslip_state, 'normal')
         self._comprobar_corregido(self._mensual(contrato=contrato))
