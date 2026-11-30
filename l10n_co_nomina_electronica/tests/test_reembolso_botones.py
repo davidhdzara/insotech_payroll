@@ -3,7 +3,6 @@
 """Q-96 (porte a v19 de v18 .341): un recibo con reembolso no se elimina ni vuelve a borrador (tampoco desde su lote), con el reembolso confirmado no se cancela, un reembolso solo se confirma sobre su recibo, y en
 Odoo 19 el recibo anulado entero y sin pago no ocupa su periodo («Corregir»), sin que su reembolso se pueda deshacer mientras otro recibo lo ocupe."""
 
-import logging
 from datetime import date
 
 from odoo.exceptions import UserError
@@ -13,8 +12,6 @@ from .common_documento import DocumentoFixture
 from .common_reembolso import linea, otro_recibo, reembolsar, reembolsos_de
 from .common_version import confirmar_a_mano
 from .test_retefuente_mes import PREFIJO, MontajeRetencionMes
-
-_logger = logging.getLogger(__name__)
 
 
 @tagged('post_install', '-at_install')
@@ -292,29 +289,56 @@ class TestReembolsoCorregirNativo(MontajeRetencionMes):
             reembolso.action_payslip_cancel()
         self.assertIn('quedarían confirmados sobre el mismo periodo', error.exception.args[0])
 
-    # ── observación (sin arreglar; pedido del TL, 29-nov) ────────────
-    def _para_observar(self, desde, hasta, estructura, novedades=()):
+    # ── Q-129: «Corregir» se detiene si perdería lo que tenía el recibo ──
+    def _para_corregir(self, desde, hasta, estructura, novedades=()):
         contrato = self._contrato(periodicidad='monthly', tipo=self.env.ref(PREFIJO + 'hr_payroll_structure_type_co'))
         self._procedimiento_2(contrato)
         recibo = self._recibo(contrato, desde, hasta, estructura=estructura, novedades=novedades)
         confirmar_a_mano(recibo)
         return recibo, self.env['hr.payslip.correction.wizard'].create({'employee_id': contrato.employee_id.id, 'payslip_id': recibo.id})
 
-    def test_observacion_corregir_una_prima_se_detiene_porque_el_corregido_nace_como_nomina_general(self):
-        """El asistente nativo crea el corregido sin estructura y toma la del tipo (nómina general). De una prima sale una nómina general de seis meses: la detiene el tope de duración y no queda nada creado.
-        NO es el comportamiento deseado: registra lo que hace hoy."""
-        prima, asistente = self._para_observar(date(2026, 7, 1), date(2026, 12, 31), self.env.ref(PREFIJO + 'hr_payroll_structure_co_prima'))
+    def _se_detiene_sin_crear(self, recibo, asistente, *textos):
         with self.assertRaises(UserError) as error:
             asistente.action_correct_payslips()
-        _logger.info('OBSERVACION Corregir una prima: se detiene con «%s»', error.exception.args[0])
-        self.assertIn('máximo 31 días', error.exception.args[0])
-        self.assertFalse(prima.related_payslip_ids)
+        for texto in ('No se puede usar «Corregir»', recibo._ne_referencia(), 'días trabajados editados a mano') + textos:
+            self.assertIn(texto, error.exception.args[0])
+        self.assertFalse(recibo.related_payslip_ids, 'Ni la devolución ni el corregido')
 
-    def test_observacion_corregir_una_bonificacion_crea_el_corregido_como_nomina_general(self):
-        """Con un periodo corto no hay tope que lo detenga: el corregido de una bonificación nace como nómina general. NO es el comportamiento deseado: registra lo que hace hoy."""
-        bono, asistente = self._para_observar(date(2026, 9, 10), date(2026, 9, 10), self.bonificacion, novedades=(('CO_BON_VALOR', 1000000.0),))
-        asistente.action_correct_payslips()
-        corregido = bono.related_payslip_ids.filtered(lambda r: not r.credit_note)
-        _logger.info('OBSERVACION Corregir una bonificacion: estructura del corregido «%s», lineas %s', corregido.struct_id.name,
-                     [(l.code, l.total) for l in corregido.line_ids if l.total])
-        self.assertEqual((len(corregido), corregido.struct_id), (1, self.general))
+    def test_corregir_una_prima_se_detiene_sin_crear_nada(self):
+        estructura = self.env.ref(PREFIJO + 'hr_payroll_structure_co_prima')
+        prima, asistente = self._para_corregir(date(2026, 7, 1), date(2026, 12, 31), estructura)
+        self._se_detiene_sin_crear(prima, asistente, 'la estructura «%s»' % estructura.name)
+
+    def test_corregir_una_bonificacion_se_detiene_sin_crear_nada(self):
+        bono, asistente = self._para_corregir(date(2026, 9, 10), date(2026, 9, 10), self.bonificacion, novedades=(('CO_BON_VALOR', 1000000.0),))
+        self._se_detiene_sin_crear(bono, asistente, 'la estructura «%s»' % self.bonificacion.name, 'las novedades')
+
+    def test_corregir_una_nomina_general_con_novedad_se_detiene(self):
+        recibo, asistente = self._para_corregir(date(2026, 9, 1), date(2026, 9, 30), self.general, novedades=(('CO_BONIF_NOSAL', 100000.0),))
+        self._se_detiene_sin_crear(recibo, asistente, 'las novedades «%s»' % recibo.input_line_ids.input_type_id.name)
+
+    def test_corregir_una_nomina_general_con_lineas_editadas_se_detiene(self):
+        recibo, asistente = self._para_corregir(date(2026, 9, 1), date(2026, 9, 30), self.general)
+        recibo.edited = True
+        self._se_detiene_sin_crear(recibo, asistente, 'líneas editadas a mano')
+
+    def test_corregir_una_nomina_general_con_ajuste_de_la_empresa_se_detiene(self):
+        contrato = self._contrato(periodicidad='monthly', tipo=self.env.ref(PREFIJO + 'hr_payroll_structure_type_co'))
+        self._procedimiento_2(contrato)
+        recibo = self._recibo(contrato, date(2026, 9, 1), date(2026, 9, 30))
+        regla = self.general.rule_ids.filtered(lambda r: r.code == 'CO_BASICO')
+        self.env['l10n.co.payslip.ajuste'].create({'slip_id': recibo.id, 'salary_rule_id': regla.id, 'amount': 1000.0})
+        confirmar_a_mano(recibo)
+        asistente = self.env['hr.payslip.correction.wizard'].create({'employee_id': contrato.employee_id.id, 'payslip_id': recibo.id})
+        self._se_detiene_sin_crear(recibo, asistente, 'ajustes de la empresa')
+
+    def test_lo_que_odoo_regenera_de_un_ajuste_salarial_no_detiene_corregir(self):
+        contrato = self._contrato(periodicidad='monthly', tipo=self.env.ref(PREFIJO + 'hr_payroll_structure_type_co'))
+        self.env['hr.salary.attachment'].create({
+            'description': 'Libranza Q-129', 'employee_ids': [(6, 0, contrato.employee_id.ids)], 'other_input_type_id': self.env.ref(PREFIJO + 'input_l10n_co_libranza').id,
+            'monthly_amount': 100000.0, 'date_start': date(2026, 1, 1), 'duration_type': 'unlimited', 'l10n_co_partner_id': self.entidad.id, 'l10n_co_saldo_pendiente': 0.0})
+        recibo = self.env['hr.payslip'].create({
+            'name': 'Con libranza', 'employee_id': contrato.employee_id.id, 'version_id': contrato.id, 'company_id': self.company.id, 'struct_id': self.general.id,
+            'date_from': date(2026, 9, 1), 'date_to': date(2026, 9, 30)})
+        self.assertTrue(recibo.input_line_ids, 'Premisa: la novedad nace del ajuste salarial')
+        self.assertEqual(recibo._ne_lo_que_corregir_perderia(), [])

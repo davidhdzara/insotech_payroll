@@ -191,6 +191,38 @@ class HrPayslipReembolso(models.Model):
                     'Nómina > Configuración > Nómina Colombia > Cuentas Contables. La cuenta depende de la causa del reintegro; en un descuento el asiento la acredita.', recibo=recibo._ne_recibos_con_id(),
                     empleado=recibo.employee_id.name, estructura=recibo.struct_id.name, compania=recibo.company_id.name, reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in malas)))
 
+    # ── Q-129: «Corregir» no crea un recibo que pierda lo que tenía el original ──
+    def _ne_lo_que_corregir_perderia(self):
+        """El «Corregir» nativo crea el recibo nuevo sin estructura (toma la del tipo: la nómina general), sin las novedades, sin los ajustes y sin las líneas editadas. Devuelve qué de eso tiene este recibo (vacío: se puede
+        corregir). Las novedades que Odoo vuelve a generar desde un ajuste salarial vigente en el periodo no cuentan. Los días trabajados editados a mano no se detectan."""
+        self.ensure_one()
+        perderia = []
+        if self.struct_id != self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina'):
+            perderia.append(_('la estructura «%s»', self.struct_id.name))
+        se_regeneran = self.employee_id.salary_attachment_ids.filtered(
+            lambda a: a.state == 'open' and a.date_start <= self.date_to and (not a.date_end or a.date_end >= self.date_from)).other_input_type_id
+        novedades = self.input_line_ids.filtered(lambda e: e.input_type_id not in se_regeneran and not float_is_zero(e.amount, precision_digits=2))
+        if novedades:
+            perderia.append(_('las novedades %s', ', '.join('«%s»' % tipo.name for tipo in novedades.input_type_id)))
+        if self.l10n_co_ajuste_ids:
+            perderia.append(_('ajustes de la empresa'))
+        if self.edited:
+            perderia.append(_('líneas editadas a mano'))
+        return perderia
+
+    def _action_correct_payslips(self):
+        """Q-129: se detiene antes de crear el recibo corregido (el error deshace también la devolución que el asistente hace primero)."""
+        detalle = []
+        for recibo in self._ne_solo_colombia():
+            perderia = recibo._ne_lo_que_corregir_perderia()
+            if perderia:
+                detalle.append(_('%(recibo)s de %(empleado)s tiene %(que)s', recibo=recibo._ne_recibos_con_id(), empleado=recibo.employee_id.name, que='; '.join(perderia)))
+        if detalle:
+            raise UserError(_(
+                'No se puede usar «Corregir»: Odoo crearía una nómina general sin lo que tenía el original. %(detalle)s. Cancele el recibo original (si figura pagado, quite primero el pago con su botón «Sin pagar») y haga uno '
+                'nuevo con su estructura, sus novedades y sus ajustes. Este aviso no detecta los días trabajados editados a mano: revíselos también. %(permiso)s', detalle='. '.join(detalle), permiso=self._ne_aviso_permiso_contable()))
+        return super()._action_correct_payslips()
+
     # ── los mensajes ─────────────────────────────────────────────────
     def _ne_recibos_con_id(self):
         return ', '.join('«%s» (id %s)' % (r._ne_referencia(), r.id) for r in self)
