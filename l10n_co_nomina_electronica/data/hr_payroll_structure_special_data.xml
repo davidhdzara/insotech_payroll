@@ -18,6 +18,19 @@
             <field name="country_id" ref="base.co"/>
         </record>
 
+        <!-- Q-78: lo ya provisionado fuera del sistema en el año (meses antes de usarlo o saldos iniciales): lo resta el ajuste de las cesantías anuales. Sin regla. -->
+        <record id="input_co_ces_prov_ext" model="hr.payslip.input.type">
+            <field name="name">Cesantías provisionadas fuera del sistema (cesantías anuales)</field>
+            <field name="code">CO_CES_PROV_EXT</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
+        <record id="input_co_int_ces_prov_ext" model="hr.payslip.input.type">
+            <field name="name">Intereses de cesantías provisionados fuera del sistema (cesantías anuales)</field>
+            <field name="code">CO_INT_CES_PROV_EXT</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
         <record id="hr_payroll_structure_co_prima" model="hr.payroll.structure">
             <field name="name">Prima de Servicios - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
@@ -266,7 +279,7 @@ result = payslip._ne_neto_redondeado(result_rules, 'PREST')
             <field name="name">Liquidacion de Contrato - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
             <field name="country_id" ref="base.co"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_var_prima_ces'))]"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
         </record>
 
@@ -460,31 +473,10 @@ result = not version.l10n_co_ne_integral_salary and payslip._ne_regimen_cotizant
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
-# Cesantias = (salario + aux_transporte) * dias_trabajados_ano / dias_anio_comercial
-# Se calculan las cesantias no consignadas del periodo actual (1 Ene - fecha fin)
-# date ya esta disponible en el contexto de la regla, un "import" esta
-# prohibido por el sandbox de safe_eval -- ver CO_LIQ_PRIMA mas arriba.
-_salario = payslip._ne_salario()
-
-# Auxilio de transporte en la base si aplica
-_aux = 0
-if _salario &lt;= payslip._rule_parameter('l10n_co_smmlv', payslip.date_to) * payslip._rule_parameter('l10n_co_aux_transporte_tope_smmlv', payslip.date_to) and payslip._ne_regimen_cotizante()['paga_auxilio_transporte']:
-    _aux = payslip._rule_parameter('l10n_co_aux_transporte', payslip.date_to)
-
-_base = _salario + _aux
-_fecha_fin = payslip.date_to
-_year = _fecha_fin.year
-
-# Inicio del periodo de cesantias: 1 de enero o fecha de ingreso
-_inicio_periodo = date(_year, 1, 1)
-_inicio_efectivo = max(version.contract_date_start, _inicio_periodo)
-
-_dias = payslip._ne_dias_prestacion(_inicio_efectivo, _fecha_fin)
-_dias = min(_dias, payslip._rule_parameter('l10n_co_dias_anio_comercial', payslip.date_to))
-
-# Cesantias proporcionales
-result = _base / payslip._rule_parameter('l10n_co_dias_anio_comercial', payslip.date_to)
-result_qty = _dias
+# Cesantias = base (CST art. 253) x dias del ano (o desde el ingreso) hasta el retiro / ano comercial. Q-78: UN solo metodo con la estructura «Cesantias anuales»: ultimo salario si no vario en tres meses
+# (si vario, el promedio del ultimo ano), auxilio de transporte si aplica y promedio de lo variable de los recibos confirmados (payslip._ne_cesantias_datos).
+result = payslip._ne_cesantias_datos()['base'] / payslip._rule_parameter('l10n_co_dias_anio_comercial', payslip.date_to)
+result_qty = payslip._ne_dias_de_cesantias()
             </field>
             <field name="appears_on_payslip" eval="True"/>
             <field name="l10n_co_ne_dian_concept">Cesantias</field>
@@ -1304,6 +1296,142 @@ result = -_valor if _valor &gt; 0 else 0
 # E-8 (H-QA-025): neto = suma de las lineas REDONDEADAS (como las guarda Odoo y las lee el asiento), no la suma
 # exacta de categories: ver HrPayslip._ne_neto_redondeado.
 result = payslip._ne_neto_redondeado(result_rules, 'DEV')
+            </field>
+            <field name="appears_on_payslip" eval="True"/>
+        </record>
+
+        <!-- ============================================================ -->
+        <!--  ESTRUCTURA: CESANTIAS ANUALES (Q-78)                         -->
+        <!--  A 31 de diciembre (Ley 50/1990 art. 99): las cesantías se     -->
+        <!--  consignan al fondo antes del 15 de febrero y los intereses    -->
+        <!--  se pagan al trabajador. Base: CST art. 253. Sin retención     -->
+        <!--  (DUR 1625/2016 art. 1.2.4.1.11).                              -->
+        <!-- ============================================================ -->
+        <record id="hr_payroll_structure_co_cesantias" model="hr.payroll.structure">
+            <field name="name">Cesantías Anuales - Colombia</field>
+            <field name="type_id" ref="hr_payroll_structure_type_co"/>
+            <field name="country_id" ref="base.co"/>
+            <field name="use_worked_day_lines" eval="False"/>
+            <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces')), (4, ref('input_co_ces_prov_ext')), (4, ref('input_co_int_ces_prov_ext'))]"/>
+        </record>
+
+        <!-- ==================== CO_CES_VALOR ==================== -->
+        <record id="hr_salary_rule_co_ces_valor" model="hr.salary.rule">
+            <field name="name">Cesantías del año (al fondo)</field>
+            <field name="code">CO_CES_VALOR</field>
+            <field name="sequence">10</field>
+            <field name="category_id" ref="hr_salary_rule_category_cesantias_fondo"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_cesantias"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">
+# Sin línea para salario integral, etapas que no causan prestaciones y contratos anteriores a la Ley 50 de 1990 (el recibo lo avisa y no se puede confirmar).
+result = payslip._ne_causa_cesantias()
+            </field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+# Cesantías = base (CST art. 253: salario + auxilio + promedio de lo variable) x días del año (o desde el ingreso) / año comercial. El mismo método de la liquidación (CO_LIQ_CESANTIAS).
+result = payslip._ne_cesantias_datos()['base'] / payslip._rule_parameter('l10n_co_dias_anio_comercial', payslip._ne_fecha_parametros())
+result_qty = payslip._ne_dias_de_cesantias()
+            </field>
+            <field name="l10n_co_ne_ajustable" eval="True"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="l10n_co_ne_dian_concept">Cesantias</field>
+            <field name="l10n_co_ugpp_payment_type">tp_prestaciones</field>
+            <field name="appears_on_payslip" eval="True"/>
+        </record>
+
+        <!-- ==================== CO_CES_INT ==================== -->
+        <record id="hr_salary_rule_co_ces_int" model="hr.salary.rule">
+            <field name="name">Intereses sobre cesantías</field>
+            <field name="code">CO_CES_INT</field>
+            <field name="sequence">20</field>
+            <field name="category_id" ref="hr_salary_rule_category_prestaciones"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_cesantias"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">
+result = payslip._ne_total_regla(result_rules, 'CO_CES_VALOR') &gt; 0
+            </field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+# Intereses = cesantías x porcentaje anual x días / año comercial (Ley 52 de 1975). Se pagan al trabajador.
+_fecha = payslip._ne_fecha_parametros()
+result = payslip._ne_total_regla(result_rules, 'CO_CES_VALOR') * (payslip._rule_parameter('l10n_co_pct_intereses_cesantias', _fecha) / 100) / payslip._rule_parameter('l10n_co_dias_anio_comercial', _fecha)
+result_qty = payslip._ne_dias_de_cesantias()
+            </field>
+            <field name="l10n_co_ne_ajustable" eval="True"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="l10n_co_ne_dian_concept">InteresesCesantias</field>
+            <field name="l10n_co_ugpp_payment_type">tp_prestaciones</field>
+            <field name="appears_on_payslip" eval="True"/>
+        </record>
+
+        <!-- ==================== CO_CES_AJUSTE ==================== -->
+        <record id="hr_salary_rule_co_ces_ajuste" model="hr.salary.rule">
+            <field name="name">Ajuste de la provisión de cesantías</field>
+            <field name="code">CO_CES_AJUSTE</field>
+            <field name="sequence">30</field>
+            <field name="category_id" ref="hr_salary_rule_category_provisiones"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_cesantias"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">
+result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_VALOR', 'CO_PROV_CESANTIAS') != 0
+            </field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+# Solo contabilidad: lo liquidado menos lo provisionado en el año, en las nóminas confirmadas y en la novedad de lo provisionado fuera del sistema (CO_PROV_CESANTIAS). Positivo: falta provisión (gasto); negativo: sobra (el asiento se invierte).
+result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_VALOR', 'CO_PROV_CESANTIAS')
+            </field>
+            <field name="l10n_co_ne_ajustable" eval="False"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="appears_on_payslip" eval="False"/>
+        </record>
+
+        <!-- ==================== CO_CES_INT_AJUSTE ==================== -->
+        <record id="hr_salary_rule_co_ces_int_ajuste" model="hr.salary.rule">
+            <field name="name">Ajuste de la provisión de intereses sobre cesantías</field>
+            <field name="code">CO_CES_INT_AJUSTE</field>
+            <field name="sequence">31</field>
+            <field name="category_id" ref="hr_salary_rule_category_provisiones"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_cesantias"/>
+            <field name="condition_select">python</field>
+            <field name="condition_python">
+result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_INT', 'CO_PROV_INT_CES') != 0
+            </field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+# Solo contabilidad: lo liquidado menos lo provisionado en el año, en las nóminas confirmadas y en la novedad de lo provisionado fuera del sistema (CO_PROV_INT_CES). Positivo: falta provisión (gasto); negativo: sobra (el asiento se invierte).
+result = payslip._ne_cesantias_ajuste(result_rules, 'CO_CES_INT', 'CO_PROV_INT_CES')
+            </field>
+            <field name="l10n_co_ne_ajustable" eval="False"/>
+            <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>
+            <field name="l10n_co_ne_base_prima_cesantias" eval="False"/>
+            <field name="l10n_co_ne_base_vacaciones" eval="False"/>
+            <field name="l10n_co_ne_promedia_variable" eval="False"/>
+            <field name="appears_on_payslip" eval="False"/>
+        </record>
+
+        <!-- ==================== CO_CES_NETO ==================== -->
+        <record id="hr_salary_rule_co_ces_neto" model="hr.salary.rule">
+            <field name="name">Neto a pagar al trabajador (intereses)</field>
+            <field name="code">CO_CES_NETO</field>
+            <field name="sequence">100</field>
+            <field name="category_id" ref="hr_salary_rule_category_totales_display"/>
+            <field name="struct_id" ref="hr_payroll_structure_co_cesantias"/>
+            <field name="condition_select">none</field>
+            <field name="amount_select">code</field>
+            <field name="amount_python_compute">
+# El neto son solo los intereses: las cesantías se consignan al fondo (categoría aparte, fuera de PREST).
+result = payslip._ne_neto_redondeado(result_rules, 'PREST')
             </field>
             <field name="appears_on_payslip" eval="True"/>
         </record>

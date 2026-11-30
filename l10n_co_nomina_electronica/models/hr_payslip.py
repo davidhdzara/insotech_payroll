@@ -1215,10 +1215,14 @@ class HrPayslip(models.Model):
         con_huella._ne_validar_novedad_libranza()       # H-F5-11
         con_huella._ne_validar_novedad_de_ausencia()    # Q-112
         con_huella._ne_liq_validar_nomina_posterior()   # P0: una nómina no vuelve a pagar días que una liquidación confirmada cerró
+        con_huella._ne_validar_nomina_tras_cesantias()  # Q-78
+        con_huella._ne_validar_novedad_de_cesantias()   # Q-78
         con_huella._ne_liq_validar_mes()                # P0: la liquidación sabe qué días del mes están pagados, o no se calcula
         operacion = tuple(con_huella.ids)               # R-2, opción A: los recibos que se calculan juntos (el cierre suma los anteriores del mismo mes)
         con_huella._ne_rete_validar_secuencias()        # R-2: nada de la base puede calcularse después de la retención
         con_huella.with_context(ne_rete_operacion=operacion)._ne_rete_validar_pendientes()        # R-2: lo que suma antes del que retiene va confirmado o en este cálculo
+        con_huella._ne_validar_periodo_de_cesantias()   # Q-78
+        con_huella._ne_validar_fondo_de_cesantias()     # Q-78
         cifras_retencion = {}
         for company in self.company_id:
             recibos = self.filtered(lambda s, c=company: s.company_id == c).with_company(company)
@@ -1263,7 +1267,7 @@ class HrPayslip(models.Model):
         """«Conceptos de pago» reemplaza las pestañas nativas de días trabajados y de novedades, salvo en prima y liquidación: allí hay novedades cuyo código no es el de ninguna regla
         (CO_LIQ_INDEMNIZ, CO_VAC, CO_LIC_REM) y «Conceptos de pago» no las puede agregar."""
         conservan = self.env['hr.payroll.structure']
-        for xmlid in ('hr_payroll_structure_co_prima', 'hr_payroll_structure_co_liquidacion'):
+        for xmlid in ('hr_payroll_structure_co_prima', 'hr_payroll_structure_co_liquidacion', 'hr_payroll_structure_co_cesantias'):
             conservan |= self.env.ref('l10n_co_nomina_electronica.%s' % xmlid, raise_if_not_found=False) or conservan
         for slip in self:
             # Q-127: con una bonificación por retiro, la pestaña nativa queda para digitar la novedad del promedio mensual (no es el código de ningún concepto).
@@ -1370,7 +1374,8 @@ class HrPayslip(models.Model):
             } for f in de_la_seccion]})
         total_devengado = sum(f['total'] for f in filas if f['seccion'] == 'devengados')
         total_deducciones = sum(f['total'] for f in filas if f['seccion'] == 'deducciones')
-        diferencia = self.company_id.currency_id.round(neto - total_devengado - total_deducciones)
+        consignado = sum(self._ne_pdf_lineas().filtered(lambda l: l.category_id.code == 'CES_FONDO').mapped('total'))          # Q-78
+        diferencia = self.company_id.currency_id.round(neto + consignado - total_devengado - total_deducciones)
         if abs(diferencia) < self.env['l10n.co.ne.documento']._NE_UMBRAL_CONCILIACION:
             diferencia = 0.0      # menos de un peso es redondeo (mismo umbral que la conciliación C4): no se imprime
         return {
@@ -1378,6 +1383,7 @@ class HrPayslip(models.Model):
             'total_devengado': total_devengado,
             'total_deducciones': total_deducciones,
             'neto': neto,
+            'consignado': consignado,
             'diferencia': diferencia,
         }
 
@@ -1582,6 +1588,7 @@ class HrPayslip(models.Model):
         'employee_eps': ('employee_id', 'l10n_co_pila_eps_id'),
         'employee_afp': ('employee_id', 'l10n_co_pila_afp_id'),
         'employee_ccf': ('employee_id', 'l10n_co_pila_ccf_id'),
+        'employee_cesantias': ('employee_id', 'l10n_co_fondo_cesantias_id'),
         'company_arl': ('company_id', 'l10n_co_pila_arl_id'),
         'company_sena': ('company_id', 'l10n_co_sena_partner_id'),
         'company_icbf': ('company_id', 'l10n_co_icbf_partner_id'),
@@ -1776,6 +1783,7 @@ class HrPayslip(models.Model):
             mes=recibo._ne_rete_huella(),
             promedio=recibo._ne_promedio_huella(),
             aparte=recibo._ne_rete_aparte_huella(),
+            cesantias=recibo._ne_cesantias_huella(),
             riesgo=bool(recibo.version_id) and recibo.version_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
@@ -1808,17 +1816,22 @@ class HrPayslip(models.Model):
         colombia = self._ne_solo_colombia()
         colombia.filtered(lambda r: r.state == 'draft')._ne_validar_novedad_libranza()          # H-F5-11: también un recibo calculado antes de esta versión
         colombia.filtered(lambda r: r.state == 'draft')._ne_validar_novedad_de_ausencia()       # Q-112: ídem
+        colombia.filtered(lambda r: r.state == 'draft')._ne_validar_novedad_de_cesantias()    # Q-78: ídem
         colombia._ne_validar_duracion_periodo()
         colombia._ne_validar_sin_solape()
         colombia._ne_validar_tramos_cubiertos()   # H-F1-10: ningun recibo incluye un cambio de la ficha y ningun tramo del periodo queda sin recibo
         colombia._ne_validar_cuenta_neto()
         colombia._ne_validar_cuentas_reintegro()
         colombia._ne_validar_cuentas_retencion_aparte()          # Q-127
+        colombia.filtered(lambda r: r.state == 'draft')._ne_validar_causa_cesantias()       # Q-78
+        colombia.filtered(lambda r: r.state == 'draft')._ne_validar_fondo_de_cesantias()       # Q-78
+        colombia._ne_validar_cuentas_de_cesantias()          # Q-78
         colombia._ne_validar_pacto_no_salarial()
         colombia.filtered(lambda r: r.state == 'draft')._ne_validar_meses_del_variable()       # CC-12: solo si la compañía lo exige
         colombia._ne_validar_afiliaciones()       # H-F1-06: la afiliación completa, aun sin cuenta contable en las reglas
         por_confirmar = colombia.filtered(lambda r: r.state == 'draft')
         por_confirmar._ne_liq_validar_nomina_posterior()          # P0: no se paga dos veces lo que una liquidación confirmada cerró
+        por_confirmar._ne_validar_nomina_tras_cesantias()        # Q-78
         por_confirmar._ne_liq_validar_mes()                       # P0: la liquidación se comprueba otra vez al confirmar
         por_confirmar._ne_liq_validar_pagados_vigentes()          # P0: los recibos que restó siguen siendo los de hoy
         por_confirmar._ne_liq_validar_reembolso()                 # P0: no se reembolsa un recibo que una liquidación confirmada restó
@@ -2498,7 +2511,7 @@ class HrPayslip(models.Model):
     # nativo quedaba igual al básico. NO se enlazan las categorías (doble conteo del básico, y
     # DEV_SAL es la base del IBC/PILA/UGPP); se corrige el cálculo del campo nativo.
     # Cada estructura propia tiene su regla de neto; solo la general tiene "Total Devengados".
-    _NE_NETO_CODES = ('CO_NETO', 'CO_PRIMA_NETO', 'CO_LIQ_NETO', 'CO_BON_NETO')
+    _NE_NETO_CODES = ('CO_NETO', 'CO_PRIMA_NETO', 'CO_LIQ_NETO', 'CO_BON_NETO', 'CO_CES_NETO')
     _NE_BRUTO_CODES = ('CO_BRUTO',)
     _NE_BASICO_CODES = ('CO_BASICO', 'CO_LIQ_SALARIOS')     # prima y bonificacion no tienen linea de sueldo: basic_wage queda en el nativo
     # Lineas que Odoo agrega por defecto a cada estructura (BASIC/GROSS/NET); no son conceptos
@@ -2552,11 +2565,13 @@ class HrPayslip(models.Model):
         """Todos los recibos del MISMO pago que este: misma compañía, mismo empleado y misma primera fecha de pago
         (Frente 5, C2). No supone calendarios ni origen: quincena, prima, bonificación y liquidación pagadas el mismo
         día van juntas; pagadas otro día, aparte. Excluye notas de crédito y notas de ajuste por recibo (no son
-        pagos). Un recibo sin fecha de pago no pertenece a ningún grupo."""
+        pagos). Un recibo sin fecha de pago no pertenece a ningún grupo. Las cesantías anuales (Q-78) van solas: su fecha es la del devengo (31 de diciembre), no la de un pago."""
         self.ensure_one()
         fecha = self._ne_fecha_pago_o_falso()
         if not fecha:
             return self.browse()
+        if self._ne_fecha_de_devengo():
+            return self
         dominio = [('company_id', '=', self.company_id.id), ('employee_id', '=', self.employee_id.id),
                    ('state', 'in', ('validated', 'paid')), ('credit_note', '=', False),
                    ('l10n_co_ne_is_adjustment', '=', False)]
@@ -2564,7 +2579,7 @@ class HrPayslip(models.Model):
             candidatos = self.search(dominio + [('paid_date', '=', fecha)])
         else:
             candidatos = self.search(dominio)
-        return candidatos.filtered(lambda s: s._ne_fecha_pago_o_falso() == fecha).sorted(
+        return candidatos.filtered(lambda s: not s._ne_fecha_de_devengo() and s._ne_fecha_pago_o_falso() == fecha).sorted(
             lambda s: (s.date_to, s.id))
 
     @api.model
@@ -2587,7 +2602,7 @@ class HrPayslip(models.Model):
                     'El recibo "%(recibo)s" (%(empleado)s) no tiene fecha de pago: registre la fecha de pago o '
                     'imprima su colilla individual.', recibo=recibo.display_name, empleado=recibo.employee_id.name)))
                 continue
-            clave = (recibo.company_id.id, recibo.employee_id.id, fecha)
+            clave = (recibo.company_id.id, recibo.employee_id.id, fecha, recibo._ne_fecha_de_devengo() and recibo.id)
             if clave in vistos:
                 continue
             vistos.add(clave)
@@ -2615,6 +2630,7 @@ class HrPayslip(models.Model):
         fsp = deducido('fsp')
         retencion = deducido('retencion')
         neto = self._ne_pdf_neto()
+        consignado = sum(lineas.filtered(lambda l: l.category_id.code == 'CES_FONDO').mapped('total'))          # Q-78: se paga al fondo, no al empleado
         return {
             'recibo': self,
             'origen': self.struct_id.name,
@@ -2627,7 +2643,8 @@ class HrPayslip(models.Model):
             'retencion': retencion,
             'otras_deducciones': deducciones - salud - pension - fsp - retencion,
             'neto': neto,
-            'diferencia': devengado - deducciones - neto,
+            'consignado': consignado,
+            'diferencia': devengado - deducciones - neto - consignado,
         }
 
     @api.depends('line_ids.total')
@@ -3008,6 +3025,9 @@ class HrPayslip(models.Model):
             raise UserError(_(
                 'La compañía "%(compania)s" no tiene definida la fuente de la fecha de pago. Elíjala en Ajustes > '
                 'Nómina > "Fuente de la fecha de pago".', compania=self.company_id.name))
+        devengo = self._ne_fecha_de_devengo()          # Q-78: las cesantías anuales se informan por devengo, el 31 de diciembre, con cualquiera de las dos fuentes
+        if devengo:
+            return [devengo]
         if fuente == 'recibo':
             if not self.paid_date:
                 raise UserError(_(
@@ -3287,6 +3307,14 @@ class HrPayslip(models.Model):
                 raise UserError(encabezado + _(
                     'ya hay una prima confirmada de ese semestre: %s. La liquidación calcula la prima desde el inicio del semestre y la pagaría otra vez. Reembólsela (y confirme el reembolso) antes de liquidar.',
                     primas._ne_liq_nombres()))
+            anual = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias')
+            cesantias = self.sudo().search([
+                ('employee_id', '=', liq.employee_id.id), ('version_id.contract_date_start', '=', inicio), ('struct_id', '=', anual.id), ('state', 'in', ('validated', 'paid')), ('credit_note', '=', False),
+                ('date_to', '>=', date(retiro.year, 1, 1)), ('date_to', '<=', date(retiro.year, 12, 31))]).filtered(lambda r: not r._ne_liq_reembolsado())
+            if cesantias:
+                raise UserError(encabezado + _(
+                    'ya hay un recibo de cesantías anuales confirmado de ese año: %s. La liquidación calcula las cesantías desde el 1 de enero y las pagaría otra vez. Reembólselo (y confirme el reembolso) antes de liquidar.',
+                    cesantias._ne_liq_nombres()))
 
     def _ne_liq_confirmadas(self, dominio):
         """Liquidaciones confirmadas y sin reembolso confirmado que cumplen ``dominio``."""
@@ -3336,6 +3364,7 @@ class HrPayslip(models.Model):
         recibo que empieza antes del retiro (una bonificación o comisiones causadas antes y pagadas después) pasa. Sin reembolsos ni recibos de ajuste."""
         general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         prima = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_prima')
+        cesantias = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias')
         for recibo in self.filtered(lambda r: r.version_id and r.date_from and r.date_to and not r.credit_note and not r.l10n_co_ne_is_adjustment):
             inicio = recibo.version_id.sudo().contract_date_start
             if not inicio:
@@ -3351,6 +3380,8 @@ class HrPayslip(models.Model):
                                liquidacion=liq._ne_liq_nombres(), desde=desde, hasta=retiro)
                 elif recibo.struct_id == prima and recibo.date_to >= retiro:
                     motivo = _('la liquidación %(liquidacion)s, ya confirmada, pagó la prima del semestre hasta el retiro del %(retiro)s y se pagaría dos veces.', liquidacion=liq._ne_liq_nombres(), retiro=retiro)
+                elif recibo.struct_id == cesantias and recibo.date_to >= retiro:
+                    motivo = _('la liquidación %(liquidacion)s, ya confirmada, pagó las cesantías del año hasta el retiro del %(retiro)s y se pagarían dos veces.', liquidacion=liq._ne_liq_nombres(), retiro=retiro)
                 else:
                     continue
                 raise UserError(_(

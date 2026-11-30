@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # Part of InSoTech. See LICENSE file for full copyright and licensing details.
-"""E-7 (doc 59 §24): las 4 estructuras propias imprimen (y envian por correo) la colilla propia.
+"""E-7 (doc 59 §24): las estructuras propias imprimen (y envian por correo) la colilla propia.
 
 ``hr.payroll.structure.report_id`` elige el PDF por estructura (``hr.payslip._get_pdf_reports`` -> ``_generate_pdf``, correo nativo): por
 defecto el informe nativo «Payslip». Funcion de datos idempotente: lo cambia al «Comprobante de pago» propio SOLO si la estructura trae el
@@ -10,7 +10,7 @@ from odoo import api, fields, models
 
 NE_ESTRUCTURAS_PROPIAS = (
     'hr_payroll_structure_co_nomina', 'hr_payroll_structure_co_liquidacion', 'hr_payroll_structure_co_prima',
-    'hr_payroll_structure_co_bonificacion')
+    'hr_payroll_structure_co_bonificacion', 'hr_payroll_structure_co_cesantias')
 
 
 class HrPayrollStructure(models.Model):

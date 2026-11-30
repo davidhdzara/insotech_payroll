@@ -49,6 +49,7 @@ from . import hr_payslip_retencion       # R-2: después de hr_payslip (sus crea
 from . import hr_payslip_reembolso       # Q-96: qué anula un reembolso confirmado
 from . import hr_payslip_retencion_aparte # Q-127: retención de la prima y de los pagos de retiro
 from . import hr_payslip_promedio        # CC-12: promedio del salario variable en la prima
+from . import hr_payslip_cesantias       # Q-78: cesantías anuales
 from . import hr_payslip_correo          # Q-72: correo automático de la colilla
 from . import mail_mail                  # Q-72: el comprobante una sola vez
 from . import l10n_co_ne_consecutivo      # .304: después de l10n_co_ne_exchange y de l10n_co_ne_documento (la vista SQL lee sus tablas)

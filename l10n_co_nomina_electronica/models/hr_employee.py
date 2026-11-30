@@ -526,6 +526,10 @@ class HrEmployee(models.Model):
         help='Contacto del Fondo de Pensiones del empleado. También es el '
              'tercero del Fondo de Solidaridad Pensional.',
     )
+    l10n_co_fondo_cesantias_id = fields.Many2one(
+        'res.partner', string='Fondo de cesantías',
+        domain=[('l10n_co_entity_type', '=', 'cesantias')], tracking=True,
+        help='Q-78: contacto del fondo de cesantías que eligió el trabajador (Ley 50 de 1990 art. 99). Obligatorio para calcular las cesantías anuales: es el tercero al que se consignan.')
     l10n_co_pila_ccf_id = fields.Many2one(
         'res.partner', string='Caja de Compensación',
         domain=[('l10n_co_entity_type', '=', 'ccf')], tracking=True,
@@ -613,7 +617,7 @@ class HrEmployee(models.Model):
 
     # H-021 (2026-11-09): aquí vivía @api.constrains('l10n_co_ne_payment_method',
     # 'bank_account_id') (_check_bank_account_for_transfer). Corría en CADA guardado, incluido
-    # el primero: como l10n_co_ne_payment_method tiene default '1' (Transferencia), un empleado
+    # el primero: como l10n_co_ne_payment_method traía por defecto la transferencia (Q-120: hoy código 47, sin valor por defecto), un empleado
     # nuevo no podía guardarse sin cuenta bancaria. La cuenta solo hace falta para armar el
     # nodo <Pago> del XML, así que la exigencia vive donde se usa:
     # hr.payslip._ne_validar_cuenta_transferencia(), llamada desde _ne_pago() y desde

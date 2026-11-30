@@ -103,5 +103,28 @@ if faltan:
             </field>
         </record>
 
+        <!-- Q-78: plazos de las cesantías anuales (Ley 50/1990 art. 99). La lógica vive en hr.payslip._ne_cesantias_por_atender. -->
+        <record id="hr_payroll_dashboard_warning_co_cesantias_intereses" model="hr.payroll.dashboard.warning">
+            <field name="name">Colombia: intereses sobre cesantías por pagar al trabajador (en enero, Ley 50/1990 art. 99)</field>
+            <field name="country_id" ref="base.co"/>
+            <field name="evaluation_code">
+recibos = self.env['hr.payslip']._ne_cesantias_por_atender(date.today())[0]
+if recibos:
+    warning_count = len(recibos)
+    warning_action = self.env['hr.payslip']._ne_accion_consignacion_cesantias(recibos)
+            </field>
+        </record>
+
+        <record id="hr_payroll_dashboard_warning_co_cesantias_consignacion" model="hr.payroll.dashboard.warning">
+            <field name="name">Colombia: cesantías por consignar al fondo antes del 15 de febrero (Ley 50/1990 art. 99)</field>
+            <field name="country_id" ref="base.co"/>
+            <field name="evaluation_code">
+recibos = self.env['hr.payslip']._ne_cesantias_por_atender(date.today())[1]
+if recibos:
+    warning_count = len(recibos)
+    warning_action = self.env['hr.payslip']._ne_accion_consignacion_cesantias(recibos)
+            </field>
+        </record>
+
     </data>
 </odoo>

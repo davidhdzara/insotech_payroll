@@ -221,6 +221,12 @@
                         <span t-out="colilla['diferencia']" t-options='{"widget": "monetary", "display_currency": moneda}'/>
                     </td>
                 </tr>
+                <tr t-if="colilla['consignado']">
+                    <td class="py-0" colspan="5">Cesantías que se consignan al fondo (incluidas en el devengado; no se pagan al trabajador)</td>
+                    <td class="py-0 text-end">
+                        <span t-out="colilla['consignado']" t-options='{"widget": "monetary", "display_currency": moneda}'/>
+                    </td>
+                </tr>
                 <tr class="fw-bold">
                     <td class="py-0">Total devengado</td>
                     <td class="py-0 text-end">

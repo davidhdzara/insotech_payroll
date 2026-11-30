@@ -118,6 +118,31 @@ class TestDocumentoGenerarReal(TransactionCase):
             doc.action_generar_xml()
         self.assertFalse(doc.consecutive)
 
+    # ── Q-78: las cesantías anuales van en el documento de diciembre con las dos fuentes de fecha de pago ──
+    def _cesantias_en_diciembre(self, fuente):
+        self.company.l10n_co_ne_fuente_fecha_pago = fuente
+        self.empleado.l10n_co_fondo_cesantias_id = self.env['res.partner'].create({'name': 'Fondo XML', 'l10n_co_entity_type': 'cesantias'})
+        recibo = self.env['hr.payslip'].create({          # año ya cerrado: el documento de un mes futuro tiene otras alertas
+            'name': 'Cesantías 2025', 'employee_id': self.empleado.id, 'version_id': self.contrato.id, 'company_id': self.company.id,
+            'struct_id': self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_cesantias').id, 'date_from': date(2025, 1, 1), 'date_to': date(2025, 12, 31)})
+        recibo.compute_sheet()
+        confirmar_a_mano(recibo)
+        documento = self._documento_de(recibo)
+        self.assertEqual(documento.period, date(2025, 12, 1))
+        raiz = etree.fromstring(self._xml_valido(documento))
+        ces = sum(recibo.line_ids.filtered(lambda l: l.code == 'CO_CES_VALOR').mapped('total'))
+        intereses = sum(recibo.line_ids.filtered(lambda l: l.code == 'CO_CES_INT').mapped('total'))
+        nodo = raiz.find('.//{*}Devengados/{*}Cesantias')
+        self.assertEqual((nodo.get('Pago'), nodo.get('Porcentaje'), nodo.get('PagoIntereses')), ('%.2f' % ces, '12.00', '%.2f' % intereses))
+        self.assertEqual([f.text for f in raiz.findall('.//{*}FechaPago')], ['2025-12-31'])
+        self.assertAlmostEqual(float(raiz.findtext('.//{*}ComprobanteTotal')), ces + intereses, delta=0.01)
+
+    def test_las_cesantias_anuales_van_en_diciembre_con_la_fecha_del_recibo(self):
+        self._cesantias_en_diciembre('recibo')
+
+    def test_las_cesantias_anuales_van_en_diciembre_con_la_fecha_de_contabilidad(self):
+        self._cesantias_en_diciembre('contabilidad')
+
     # ── Mes sin sueldo (.339): «Devengados/Basico» es obligatorio ──
     def _basico_del_xml(self, xml_bytes):
         basico = etree.fromstring(xml_bytes).find('.//{*}Devengados/{*}Basico')
@@ -419,6 +444,7 @@ class TestDocumentoGenerarReal(TransactionCase):
         recibo.write({'state': 'draft'})
         recibo.employee_id.l10n_co_ne_worker_subtype = '01'          # pensionado por vejez activo
         recibo.version_id.l10n_co_pila_subtipo_cotizante = '01'
+        recibo.version_id.contract_date_start = date(1990, 5, 2)          # Q-78: la novedad «Cesantías» solo queda para el contrato anterior a la Ley 50 (régimen tradicional)
         recibo.input_line_ids = [Command.create({'input_type_id': self.env.ref('l10n_co_nomina_electronica.input_co_cesantias').id, 'amount': 800000.0})]
         recibo.compute_sheet()
         confirmar_a_mano(recibo, 'paid', paid_date=date(2026, 3, 31))

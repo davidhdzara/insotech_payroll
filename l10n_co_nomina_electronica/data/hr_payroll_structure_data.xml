@@ -92,6 +92,14 @@
             <field name="l10n_co_ne_seccion_concepto">costo_empresa</field>
         </record>
 
+        <record id="hr_salary_rule_category_cesantias_fondo" model="hr.salary.rule.category">
+            <field name="name">Cesantías por consignar al fondo</field>
+            <field name="code">CES_FONDO</field>
+            <field name="note">Q-78 (Ley 50/1990 art. 99): cesantías anuales liquidadas, que se consignan al fondo del trabajador. Se informan como devengado pero no entran al neto que se paga al empleado: sin parent_id,
+fuera de categories['DEV']/['PREST'].</field>
+            <field name="l10n_co_ne_seccion_concepto">devengados</field>
+        </record>
+
         <record id="hr_salary_rule_category_totales_display" model="hr.salary.rule.category">
             <field name="name">Totales (solo display)</field>
             <field name="code">TOT_DISPLAY</field>
