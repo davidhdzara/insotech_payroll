@@ -154,7 +154,7 @@ class TestValidacionAfiliacion(TransactionCase):
 
 
     def test_el_mensaje_de_cada_origen_del_tercero_dice_donde_completarlo(self):
-        """Obligatoria del port (decisión del TL): el mensaje de CADA origen de ``_NE_TERCERO_ORIGEN_CAMPO`` (3 del empleado, 4 de la compañía, 6 de la versión) más la caja
+        """Obligatoria del port (decisión del TL): el mensaje de CADA origen de ``_NE_TERCERO_ORIGEN_CAMPO`` (4 del empleado, 4 de la compañía, 6 de la versión) más la caja
         del empleado. Los de la versión nombran al empleado, dicen «ficha del empleado» y NO «la compañía»."""
         _empleado, recibo = self._empleado_y_recibo('Todos Los Origenes')       # sin EPS, AFP ni Caja; sin terceros de la versión
         self.company.l10n_co_pila_arl_id = False
@@ -175,12 +175,12 @@ class TestValidacionAfiliacion(TransactionCase):
             elif modelo == 'company_id':
                 self.assertIn('la compañía "%s"' % self.company.name, texto, origen)
                 self.assertIn(recibo.company_id._fields[campo].string, texto, origen)
-            else:
-                self.assertEqual(modelo, 'version_id', origen)
+            else:          # los de la versión y el fondo de cesantías del empleado (Q-78): todos se llenan en su ficha
+                self.assertEqual(modelo, 'employee_id' if origen == 'employee_cesantias' else 'version_id', origen)
                 self.assertIn('la ficha del empleado "%s"' % nombre, texto, origen)
                 self.assertNotIn('la compañía', texto, origen)
-                self.assertIn(recibo.version_id._fields[campo].string, texto, origen)
-        self.assertEqual(len(recibo._NE_TERCERO_ORIGEN_CAMPO), 13, 'Hay 13 orígenes con campo: si se agrega uno, esta prueba debe cubrirlo')
+                self.assertIn(recibo[modelo]._fields[campo].string, texto, origen)
+        self.assertEqual(len(recibo._NE_TERCERO_ORIGEN_CAMPO), 14, 'Hay 14 orígenes con campo: si se agrega uno, esta prueba debe cubrirlo')
         self.company.l10n_co_pila_arl_id = self.arl
 
     def test_el_mensaje_de_los_terceros_del_contrato_dice_empleado_y_su_nombre(self):
