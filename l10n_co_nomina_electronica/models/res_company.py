@@ -832,6 +832,10 @@ class ResCompany(models.Model):
         help='Si está marcado, un recibo de prima no se confirma cuando faltan en el sistema recibos confirmados de algún mes que entra en el promedio del salario variable y no se digitó la novedad «Variables no registradas '
              'en el sistema». Apagado por defecto: el recibo solo avisa y promedia los meses cargados.')
 
+    l10n_co_ne_diario_pago_efectivo_id = fields.Many2one(
+        'account.journal', string='Diario de pago en efectivo', domain="[('type', '=', 'cash'), ('company_id', '=', id)]",
+        help='Diario que propone el registro de pagos cuando «Pagar» se usa en recibos con medio de pago «Efectivo». Vacío: el usuario elige el diario en el registro de pagos.')
+
     l10n_co_ne_asiento_importes_fijos = fields.Boolean(
         string='No cambiar importes en los asientos de nómina', default=True,
         help='Antes de publicar el asiento de un recibo se pueden cambiar la cuenta, el tercero y la analítica de cada línea. Marcado: no se cambian importes ni se agregan o quitan líneas, y la línea del neto conserva su cuenta '

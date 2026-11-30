@@ -3326,6 +3326,40 @@ class HrPayslip(models.Model):
             return [registrada] if registrada else []
         return self._ne_fechas_pagos_contables()
 
+    # ── «Pagar» sin cuenta bancaria (efectivo o cheque) ──────────────
+    def action_register_payment(self):
+        """El nativo exige siempre una cuenta bancaria de confianza. Con un medio de pago que no paga a una cuenta (``NE_MEDIOS_CON_CUENTA`` no lo incluye: efectivo, cheque) se abre el mismo registro de pagos nativo con
+        las líneas del neto, con las demás condiciones del botón y sin pedir la cuenta; en efectivo propone el «Diario de pago en efectivo» de la compañía si está elegido. Con transferencia o consignación, nativo."""
+        sin_cuenta = self._ne_solo_colombia().filtered(lambda r: r.employee_id._ne_medio_pago() not in NE_MEDIOS_CON_CUENTA)
+        if not sin_cuenta:
+            return super().action_register_payment()
+        if sin_cuenta != self:
+            raise UserError(_('Pague por separado los recibos que van a una cuenta bancaria y los de efectivo o cheque. En efectivo o cheque: %s.', ', '.join(sin_cuenta.mapped('display_name'))))
+        if len(self.company_id) > 1:
+            raise UserError(_('Pague en una sola operación los recibos de una sola compañía.'))
+        pagados = self.filtered(lambda r: r.state == 'paid')
+        if pagados:
+            raise UserError(_('Solo se pagan recibos que no estén «Pagados»: %s.', ', '.join(pagados.mapped('display_name'))))
+        sin_publicar = self.filtered(lambda r: r.move_id.state != 'posted')
+        if sin_publicar:
+            raise UserError(_('Publique primero el asiento contable de: %s.', ', '.join(sin_publicar.mapped('display_name'))))
+        netas = self.env['account.move.line']
+        for recibo in self:
+            cuentas = recibo._ne_cuentas_del_neto()
+            if not cuentas or not all(cuentas.mapped('reconcile')):
+                raise UserError(_('La cuenta de la regla «Neto» (NET) de la estructura «%s» no está marcada como conciliable (o falta): complétela en Nómina > Configuración > Nómina Colombia > Cuentas Contables.',
+                                  recibo.struct_id.name))
+            netas |= self.env['account.move.line'].browse(recibo._ne_lineas_del_neto().filtered(lambda l: not l.reconciled).ids)
+        if not netas:
+            raise UserError(_('No queda neto por pagar en: %s.', ', '.join(self.mapped('display_name'))))
+        contexto = {'default_company_id': self.company_id.id, 'payment_consider_partner': True}
+        if len(self.employee_id) == 1:
+            contexto['default_partner_id'] = self.employee_id.work_contact_id.id
+        diario = self.company_id.l10n_co_ne_diario_pago_efectivo_id
+        if diario and all(r.employee_id._ne_medio_pago() == '10' for r in self):
+            contexto['default_journal_id'] = diario.id
+        return netas.action_register_payment(ctx=contexto)
+
     def _ne_cuentas_del_neto(self):
         """Cuenta(s) de la regla nativa ``NET`` de la estructura en la compañía del recibo."""
         self.ensure_one()

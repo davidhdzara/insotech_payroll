@@ -147,6 +147,10 @@
                                 </div>
                             </div>
                         </setting>
+                        <setting string="Diario de pago en efectivo" help="Diario que propone el registro de pagos al usar «Pagar» en recibos con medio de pago «Efectivo». Vacío: se elige en el registro de pagos.">
+                            <field name="company_id" invisible="1"/>
+                            <field name="l10n_co_ne_diario_pago_efectivo_id" domain="[('type', '=', 'cash'), ('company_id', '=', company_id)]"/>
+                        </setting>
                         <setting string="No cambiar importes en los asientos de nómina" help="Antes de publicar se pueden cambiar la cuenta, el tercero y la analítica de cada línea. Marcado: no cambian importes ni líneas y la línea del neto conserva su cuenta y su tercero.">
                             <field name="l10n_co_ne_asiento_importes_fijos"/>
                         </setting>
