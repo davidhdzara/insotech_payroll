@@ -147,6 +147,9 @@
                                 </div>
                             </div>
                         </setting>
+                        <setting string="No cambiar importes en los asientos de nómina" help="Antes de publicar se pueden cambiar la cuenta, el tercero y la analítica de cada línea. Marcado: no cambian importes ni líneas y la línea del neto conserva su cuenta y su tercero.">
+                            <field name="l10n_co_ne_asiento_importes_fijos"/>
+                        </setting>
                         <setting string="Cuentas Contables por Regla Salarial" help="52+ reglas salariales, cada una con su cuenta de débito/crédito -- se administran en su propia pantalla, no caben como campos individuales aquí (mismo criterio que Contabilidad con su plan de cuentas completo).">
                             <button type="action" name="%(l10n_co_nomina_electronica.action_hr_salary_rule_account_ne)d" string="Abrir Cuentas Contables" class="btn-link"/>
                         </setting>

@@ -832,6 +832,11 @@ class ResCompany(models.Model):
         help='Si está marcado, un recibo de prima no se confirma cuando faltan en el sistema recibos confirmados de algún mes que entra en el promedio del salario variable y no se digitó la novedad «Variables no registradas '
              'en el sistema». Apagado por defecto: el recibo solo avisa y promedia los meses cargados.')
 
+    l10n_co_ne_asiento_importes_fijos = fields.Boolean(
+        string='No cambiar importes en los asientos de nómina', default=True,
+        help='Antes de publicar el asiento de un recibo se pueden cambiar la cuenta, el tercero y la analítica de cada línea. Marcado: no se cambian importes ni se agregan o quitan líneas, y la línea del neto conserva su cuenta '
+             'y su tercero. Desmarcado: el asiento se edita como cualquier otro.')
+
     l10n_co_ne_fuente_fecha_pago = fields.Selection(
         selection=[
             ('contabilidad', 'Pagos de Contabilidad'),

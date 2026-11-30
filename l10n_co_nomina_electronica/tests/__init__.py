@@ -44,6 +44,7 @@ from . import test_terceros_deducciones_contrato
 from . import test_libranzas_tope
 from . import test_asiento_tercero
 from . import test_asiento_por_tercero
+from . import test_asiento_importes_fijos
 from . import test_embargos_refactor
 from . import test_embargo_nombre_linea
 from . import test_formatos_de_mensajes
