@@ -50,7 +50,7 @@ class TestAusenciaAplazada(test_retefuente_mes.MontajeRetencionMes):
         self.assertEqual((ausencia.payslip_state, self._entradas(ausencia)), ('blocked', antes))
 
     def _avisos(self, recibo):
-        recibo.invalidate_recordset(['issues', 'warning_count', 'error_count'])
+        """Sin invalidar a mano: el campo almacenado se rehace solo por sus dependencias."""
         return [aviso['message'] for aviso in (recibo.issues or {}).values() if 'por aplazar' in aviso['message'] and aviso['level'] == 'warning']
 
     def test_otro_periodo_avisa_en_el_recibo_y_en_el_lote_hasta_que_se_rechaza(self):
@@ -65,6 +65,13 @@ class TestAusenciaAplazada(test_retefuente_mes.MontajeRetencionMes):
         self.assertEqual(lote.payslips_with_issues, 1)
         ausencia.action_refuse()
         self.assertFalse(self._avisos(octubre))
+
+    def test_el_aviso_aparece_en_un_borrador_que_ya_existia(self):
+        original = self._pagado_con_novedad()
+        octubre = self._recibo(original.version_id, date(2026, 10, 1), date(2026, 10, 31), calculado=False)
+        self.assertFalse(self._avisos(octubre))
+        self._registrar(original.version_id)
+        self.assertEqual(len(self._avisos(octubre)), 1)
 
     def test_una_compania_de_otro_pais_no_lleva_el_aviso(self):
         ausencia = self._aplazada()

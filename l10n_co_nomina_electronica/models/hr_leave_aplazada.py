@@ -42,6 +42,10 @@ class HrLeave(models.Model):
 class HrPayslipAplazadas(models.Model):
     _inherit = 'hr.payslip'
 
+    def _issues_dependencies(self):
+        """``issues`` es almacenado: sin estas rutas el aviso no aparece ni desaparece en un borrador de otras fechas cuando cambia la ausencia (el nativo solo las agrega a ``_error_dependencies``, que nadie lee)."""
+        return super()._issues_dependencies() + ['employee_id.leave_ids.%s' % campo for campo in ('payslip_state', 'state', 'request_date_from', 'request_date_to')]
+
     def _get_warnings_by_slip(self):
         """Q-124: aviso en los recibos colombianos en borrador de quien tiene ausencias «por aplazar» de otras fechas (las que cruzan el recibo ya las marca el nativo como error)."""
         avisos = super()._get_warnings_by_slip()
