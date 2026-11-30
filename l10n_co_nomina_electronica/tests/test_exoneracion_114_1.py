@@ -5,6 +5,7 @@ SMMLV del parámetro. Cada caso comprueba que la nómina y la planilla deciden l
 
 from datetime import date
 
+from odoo.exceptions import UserError
 from odoo.fields import Command
 from odoo.tests.common import tagged
 
@@ -125,6 +126,21 @@ class TestExoneracion1141(base.TestPilaCotizantesPorEmpleado):
         self.assertIn(primero.number or primero.name, segundo.l10n_co_ne_aviso_exoneracion)
         segundo.state = 'done'
         self.assertEqual(self._pila(contrato)['exonerado_parafiscales'], 'N')
+
+    def test_si_despues_de_calcular_se_confirma_otro_recibo_del_mes_se_pide_recalcular(self):
+        contrato = self._trabajador(8)          # sueldo variable cerca del tope
+        segundo = self._recibo(contrato, Q2, confirmar=False)          # calculado cuando el mes no tiene otros: exonerado
+        self.assertEqual(self._aportes(segundo), dict.fromkeys(CODIGOS, 0.0))
+        segundo._ne_validar_hoja_al_dia()
+        self.assertIsNone(segundo._ne_exoneracion_huella())
+        self._recibo(contrato, Q1, co_bonif_sal=4)          # 4 de sueldo + 4 de bonificación: con la 2ª quincena el mes llega a 12
+        self.assertTrue(segundo._ne_exoneracion_huella(), 'La huella ve lo devengado del recibo recién confirmado, aparte de lo que lea la retención')
+        with self.assertRaises(UserError) as error:
+            segundo._ne_validar_hoja_al_dia()
+        self.assertIn('no está al día', str(error.exception))
+        segundo.compute_sheet()
+        segundo._ne_validar_hoja_al_dia()
+        self.assertTrue(all(self._aportes(segundo).values()))
 
     def test_con_ingreso_a_mitad_de_mes_cuenta_lo_devengado_sin_proyectar(self):
         contrato = self._trabajador(12, desde=date(2026, 9, 16))          # devenga la mitad: 6 salarios

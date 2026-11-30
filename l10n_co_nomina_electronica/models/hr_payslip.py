@@ -314,7 +314,8 @@ class HrPayslip(models.Model):
         return total
 
     def _ne_ibc_salud_del_mes_114_1(self, otros, actual):
-        """El ingreso base de salud del mes (con el exceso no salarial del 40 %, piso y techo, como el consolidado de la PILA) sin la base de las licencias no remuneradas, que no es remuneración devengada."""
+        """El ingreso base de salud del mes TAL COMO SALE en la línea de la PILA (el del consolidado: con el exceso no salarial del 40 %, piso, techo y la base de las licencias no remuneradas; en pesos enteros, como en el
+        archivo): el operador valida el campo 76 contra él (decisión del TL del 29-nov)."""
         self.ensure_one()
         de_otros = [recibo._ne_valores_ibc_114_1() for recibo in otros]
 
@@ -323,9 +324,8 @@ class HrPayslip(models.Model):
         dias_mes = self._rule_parameter('l10n_co_dias_mes_comercial', self._ne_fecha_parametros())
         dias = suma('CO_DIAS_SP')
         factor = dias_mes / dias if self._ne_es_semanal() and dias > dias_mes else 1.0
-        sin_goce = suma('CO_IBC_SLN') * factor
-        ibc = self._ne_ibc_limites(suma('CO_IBC_SALARIAL') * factor, suma('CO_IBC_INCAP') * factor + sin_goce, suma('CO_IBC_REMUN') * factor, suma('CO_IBC_PACTADOS') * factor, int(min(dias, dias_mes)))
-        return max(0.0, ibc - sin_goce)
+        incapacidades_y_sin_goce = (suma('CO_IBC_INCAP') + suma('CO_IBC_SLN')) * factor
+        return round(self._ne_ibc_limites(suma('CO_IBC_SALARIAL') * factor, incapacidades_y_sin_goce, suma('CO_IBC_REMUN') * factor, suma('CO_IBC_PACTADOS') * factor, int(min(dias, dias_mes))))
 
     def _ne_exoneracion_114_1(self, result_rules=None):
         """E.T. art. 114-1 para el trabajador de este recibo en su mes: ``False`` si quedan exonerados la salud patronal, el SENA y el ICBF; si no, el motivo (``'compania'``, ``'lectiva'``, ``'integral'``, ``'salarial'``
@@ -351,6 +351,17 @@ class HrPayslip(models.Model):
     def _ne_exonerado_114_1(self, result_rules=None):
         return not self._ne_exoneracion_114_1(result_rules)
 
+    _NE_REGLAS_114_1 = ('CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA')
+
+    def _ne_exoneracion_huella(self):
+        """Lo que la exoneración lee de los otros recibos confirmados del mes (si cambian después de calcular, al confirmar se pide recalcular); ``None`` si el recibo no liquida salud patronal, SENA o ICBF, si la
+        compañía no usa la exoneración o si no hay otros confirmados: su huella no cambia."""
+        self.ensure_one()
+        if not (self.date_to and self.employee_id and self.company_id.l10n_co_ne_exoneration_1607 and self._ne_solo_colombia()
+                and set(self._NE_REGLAS_114_1) & set(self.struct_id.rule_ids.mapped('code'))):
+            return None
+        return sorted([r.id, bool(r.contract_id.l10n_co_ne_integral_salary)] + [round(v, 2) for v in r._ne_valores_ibc_114_1().values()] for r in self._ne_otros_recibos_del_mes_114_1()) or None
+
     l10n_co_ne_aviso_exoneracion = fields.Char(
         string='Aviso de exoneración de aportes', compute='_compute_ne_aviso_exoneracion',
         help='Solo para las vistas: aviso (no bloquea) cuando el ingreso base de salud del mes quita la exoneración del art. 114-1 E.T., o cuando recibos anteriores del mes se calcularon exonerados y el mes ya no lo está.')
@@ -366,8 +377,8 @@ class HrPayslip(models.Model):
                 motivo = recibo._ne_exoneracion_114_1()
                 avisos = []
                 if motivo == 'ibc_salud':
-                    avisos.append(_('%(empleado)s: el ingreso base de salud del mes llega al tope de la exoneración (art. 114-1 E.T.) por pagos no salariales que pasan del 40 %%, aunque lo salarial no llega. No se '
-                                    'exonera (la PILA exige «N», anexo 2 de la Res. 2388, num. 2.1.2.3.39): se causan salud empresa, SENA e ICBF.', empleado=recibo.employee_id.name))
+                    avisos.append(_('%(empleado)s: el ingreso base de salud del mes, como va en la PILA (con lo no salarial que pasa del 40 %% y la base de las licencias no remuneradas), llega al tope de la exoneración (art. 114-1 E.T.) aunque lo '
+                                    'salarial no llega. No se exonera (la PILA exige «N», anexo 2 de la Res. 2388, num. 2.1.2.3.39): se causan salud empresa, SENA e ICBF.', empleado=recibo.employee_id.name))
                 if motivo in ('salarial', 'ibc_salud', 'integral'):
                     sin_aportes = recibo._ne_otros_recibos_del_mes_114_1().filtered(
                         lambda r: any(r.line_ids.filtered(lambda l: l.code == 'CO_IBC_SALARIAL').mapped('total')) and not any(r.line_ids.filtered(lambda l: l.code == 'CO_SALUD_CIA').mapped('total')))
@@ -2086,6 +2097,7 @@ class HrPayslip(models.Model):
             promedio=recibo._ne_promedio_huella(),
             aparte=recibo._ne_rete_aparte_huella(),
             cesantias=recibo._ne_cesantias_huella(),
+            exoneracion=recibo._ne_exoneracion_huella(),
             riesgo=bool(recibo.contract_id) and recibo.contract_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
@@ -2106,7 +2118,7 @@ class HrPayslip(models.Model):
             lineas.append(_('- «%(recibo)s» de %(empleado)s (%(desde)s a %(hasta)s)', recibo=r.number or r.name, empleado=r.employee_id.name, desde=r.date_from, hasta=r.date_to))
         raise UserError(_(
             'No se puede confirmar: la hoja de cálculo no está al día en %(cantidad)s recibo(s):\n%(recibos)s\n'
-            'Cambiaron sus novedades, ajustes, días trabajados, datos del recibo, el salario o la clase de riesgo ARL del contrato, las ausencias del periodo o (en una prima) los recibos que promedia después del último cálculo, o la hoja se calculó antes de '
+            'Cambiaron sus novedades, ajustes, días trabajados, datos del recibo, el salario o la clase de riesgo ARL del contrato, las ausencias del periodo, los recibos confirmados del mes que deciden la exoneración de aportes o (en una prima) los recibos que promedia después del último cálculo, o la hoja se calculó antes de '
             'esta versión. Abra cada recibo, pulse «Calcular hoja», revise las líneas y vuelva a confirmar. «Recalcular la hoja entera» además rehace los días trabajados y descarta los que se '
             'hayan editado a mano.', cantidad=len(viejos), recibos='\n'.join(lineas)))
 
