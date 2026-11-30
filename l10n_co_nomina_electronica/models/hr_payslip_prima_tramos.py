@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from odoo import api, models, _
 from odoo.exceptions import UserError
-from odoo.tools import formatLang
+from odoo.tools import float_round, formatLang
 from odoo.tools.misc import format_date
 
 _CONFIRMADOS = ('done', 'paid')
@@ -49,7 +49,8 @@ class HrPayslipPrimaTramos(models.Model):
 
     def _ne_prima_sueldos_confirmados(self, inicio, fin):
         """``[(desde, hasta, sueldo o None, recibo)]`` de las nóminas confirmadas que cruzan la ventana, en orden. ``None``: el recibo no pagó sueldo (p. ej. un mes de vacaciones o de incapacidad). Con un ajuste manual
-        del sueldo cuenta el importe que sugirió el cálculo: corregir el pago de un recibo no es cambiar de sueldo."""
+        del sueldo cuenta el importe que sugirió el cálculo: corregir el pago de un recibo no es cambiar de sueldo. El sueldo se reconstruye al peso: el valor día guardado viene redondeado y, por el mes comercial, deja
+        residuos de centavos (2.000.000 ÷ 30 = 66.666,67; × 30 = 2.000.000,10) que no son sueldo."""
         self.ensure_one()
         general = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         recibos = self.sudo().search([
@@ -63,7 +64,7 @@ class HrPayslipPrimaTramos(models.Model):
             basico = recibo.line_ids.filtered(lambda l: l.code == 'CO_BASICO' and l.quantity and l.amount)[:1]
             ajuste = recibo.l10n_co_ajuste_ids.filtered(lambda a: a.salary_rule_id.code == 'CO_BASICO' and a.con_sugerido and a.sugerido_amount)[:1]
             valor_dia = ajuste.sugerido_amount if ajuste else basico.amount
-            resultado.append((max(recibo.date_from, inicio), min(recibo.date_to, fin), valor_dia * dias_mes if valor_dia else None, recibo))
+            resultado.append((max(recibo.date_from, inicio), min(recibo.date_to, fin), float_round(valor_dia * dias_mes, precision_digits=0) if valor_dia else None, recibo))
         return resultado
 
     def _ne_prima_sueldo_externo(self):

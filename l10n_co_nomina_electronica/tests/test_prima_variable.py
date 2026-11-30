@@ -209,7 +209,8 @@ class TestPrimaVariable(TestRetefuenteMes):
         contrato = self._contrato_mensual()
         for mes in (9, 10, 11):
             self._mes(contrato, mes, comision=900000.0)
-        prima = self._de_prima(contrato, novedades=[(_NOVEDAD, 0.0)])
+        # julio y agosto sin nómina: su sueldo fijo también se declara (prima por tramos); con las dos novedades no queda ningún aviso
+        prima = self._de_prima(contrato, novedades=[(_NOVEDAD, 0.0), ('CO_PRIMA_SUELDO_EXT', _SUELDO)])
         self._comprobar(prima, 2700000.0 / 150 * 30)
         self.assertFalse(self._aviso(prima))
         self.assertTrue(self._confirmar(prima).called)
