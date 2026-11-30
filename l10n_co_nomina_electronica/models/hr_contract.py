@@ -232,6 +232,7 @@ class HrVersion(models.Model):
             anterior = previas[-1] if previas else otras.sorted('date_version')[0]
             nuevo = version._ne_etapa_declarada()
             if nuevo != anterior._ne_etapa_declarada():
+                version._ne_validar_aprendiz_y_empleado(nuevo, anterior)
                 version._ne_validar_cambio_de_etapa(nuevo, inicio)
 
     @api.model_create_multi
@@ -248,6 +249,29 @@ class HrVersion(models.Model):
         self.ensure_one()
         version = self.sudo()
         return tuple(version[campo] or '' for campo in self._NE_CAMPOS_DE_ETAPA)
+
+    def _ne_es_etapa_de_aprendiz(self, etapa):
+        """¿``etapa`` (tipo de cotizante, tipo de contrato) es de aprendiz o practicante con la tabla ``l10n_co_aprendiz_etapas`` de la fecha de esta versión (o de su primer valor, si la versión es anterior)?"""
+        self.ensure_one()
+        Parametro = self.env['hr.rule.parameter'].sudo()
+        valores = self.env['hr.rule.parameter.value'].sudo().search([('rule_parameter_id.code', '=', 'l10n_co_aprendiz_etapas')], order='date_from', limit=1)
+        fecha = self.sudo().date_version
+        if valores and valores.date_from > fecha:
+            fecha = valores.date_from
+        return Parametro.env['hr.payslip']._ne_regimen_de(etapa[0], etapa[1], fecha, self.sudo().employee_id.name)['es_aprendiz']
+
+    def _ne_validar_aprendiz_y_empleado(self, nuevo, anterior):
+        """Un contrato es de aprendizaje o práctica, o es de empleado: dentro del mismo contrato no se pasa de uno a otro (CST art. 81, texto de la Ley 2466 de 2025, art. 21: el aprendizaje es un contrato laboral especial y a término fijo; decisión del TL, 30-nov). ``nuevo``: etapa con que queda esta
+        versión; ``anterior``: la versión del mismo contrato (o ella misma, antes de escribir) con la que se compara."""
+        self.ensure_one()
+        antes = anterior._ne_etapa_declarada()
+        if not (any(antes) and any(nuevo)):          # un dato sin llenar no define la etapa
+            return
+        if self._ne_es_etapa_de_aprendiz(nuevo) != anterior._ne_es_etapa_de_aprendiz(antes):
+            raise UserError(_(
+                'El contrato de %(empleado)s no puede pasar de aprendiz o practicante a empleado, ni al revés: el aprendizaje es un contrato laboral especial y a término fijo (CST, artículo 81) y al cambiar esa condición se hace un contrato nuevo. Ponga la fecha de fin a '
+                'este contrato y cree un contrato nuevo en la ficha del empleado > Nómina: un registro nuevo con su propia fecha de inicio de contrato, su tipo de cotizante, su tipo de contrato y su sueldo. No cambie la '
+                'fecha de inicio de este contrato.', empleado=self.sudo().employee_id.name))
 
     def _ne_validar_cambio_de_etapa(self, nuevo, inicio):
         """H-F1-09 (D3, doc 88; Decreto 223 de 2026, art. 2.2.6.3.3.6, par. 3: solo la fase práctica o la formación dual cuentan como tiempo de servicio). La antigüedad para prima, cesantías y vacaciones sale
@@ -300,6 +324,14 @@ class HrVersion(models.Model):
                 if nuevo != actual:             # ANTES de escribir: la etapa de cada recibo se lee con los datos actuales
                     # el contrato ACTUAL: una fecha de inicio que llegue en este guardado no lo vuelve nuevo; solo cuenta si la versión aún no tenía contrato
                     inicio = version.sudo().contract_date_start or fields.Date.to_date(vals.get('contract_date_start'))
+                    if inicio:
+                        # Un contrato de una sola versión y sin recibos confirmados es una corrección del dato; con otras versiones que no cambian en este guardado, o con recibos confirmados, es un cambio de condición.
+                        propia = version.sudo()
+                        otras = propia.employee_id.with_context(active_test=False).version_ids.filtered(lambda v: v.id not in self.ids and v.contract_date_start == inicio)
+                        confirmados = self.env['hr.payslip'].sudo().search_count([
+                            ('employee_id', '=', propia.employee_id.id), ('version_id.contract_date_start', '=', inicio), ('state', 'in', ('validated', 'paid'))], limit=1)
+                        for referencia in (otras | version if confirmados else otras):          # con recibos confirmados cuenta también la propia versión
+                            version._ne_validar_aprendiz_y_empleado(nuevo, referencia)
                     version._ne_validar_cambio_de_etapa(nuevo, inicio)
         if {'l10n_co_pila_tipo_cotizante', 'l10n_co_pila_subtipo_cotizante'} & set(vals):
             self._ne_validar_tipo_con_recibos(vals)

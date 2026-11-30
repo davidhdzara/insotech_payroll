@@ -245,6 +245,22 @@ class TestAprendizApoyo(TransactionCase):
         nuevo.write({'l10n_co_pila_tipo_cotizante': '01'})
         self.assertEqual(nuevo.l10n_co_pila_tipo_cotizante, '01')
 
+    def test_un_contrato_no_pasa_de_aprendiz_a_empleado_ni_al_reves(self):
+        """CST art. 81, texto de la Ley 2466 de 2025 (decisión del TL, 30-nov): la práctica causa prestaciones y aun así no pasa a empleado dentro del mismo contrato; un empleado tampoco pasa a aprendiz."""
+        practica = self._aprendiz(PRACTICA, ' a empleado')
+        with self.assertRaisesRegex(UserError, 'contrato nuevo'):
+            practica.employee_id.create_version({'date_version': date(2026, 6, 1), 'l10n_co_ne_contract_type': '2'})
+        confirmar_a_mano(self._recibo(practica, self.general, *MARZO))
+        with self.assertRaisesRegex(UserError, 'ni al revés'):
+            practica.with_user(self._gestor_de_contratos()).write({'l10n_co_ne_contract_type': '2'})
+        dependiente = self._contrato('Cambio A Aprendiz', '01', '2', 3000000.0)
+        for cambio in ({'l10n_co_ne_contract_type': '4'}, {'l10n_co_pila_tipo_cotizante': '19'}):
+            with self.assertRaisesRegex(UserError, 'ni al revés'):
+                dependiente.employee_id.create_version(dict(cambio, date_version=date(2026, 6, 1)))
+        dependiente.employee_id.create_version({'date_version': date(2026, 7, 1), 'wage': 3500000.0})          # un aumento no cambia la condición
+        with self.assertRaisesRegex(UserError, 'ni al revés'):                                                # con otra versión de empleado en el contrato
+            dependiente.write({'l10n_co_ne_contract_type': '4'})
+
     def test_los_demas_cambios_de_tipo_se_permiten(self):
         sin_recibos = self._aprendiz(LECTIVA, ' sin recibos')
         sin_recibos.write({'l10n_co_pila_tipo_cotizante': '01', 'l10n_co_ne_contract_type': '2'})
