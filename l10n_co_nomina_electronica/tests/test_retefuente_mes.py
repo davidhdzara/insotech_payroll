@@ -885,7 +885,7 @@ class TestRetefuenteMesPartido(MontajeRetencionMes):
         va, _vb = self._partido(cambio=date(2026, 10, 31))
         recibos = self._lote(va.employee_id, date(2026, 10, 1), date(2026, 10, 31))
         self.assertEqual([(r.version_id, r.date_to) for r in recibos], [(va, date(2026, 10, 30))])
-        self.assertAlmostEqual(-self._total(recibos, 'CO_RETEFUENTE'), RETENCION_12M, delta=1.0)
+        self.assertAlmostEqual(-self._total(recibos, 'CO_RETEFUENTE'), RETENCION_12M_MENSUAL, delta=1.0)          # un solo recibo mensual de 12.000.000: con fondo de solidaridad (Q-125)
         self.assertTrue(self._confirmar(recibos).called)
 
     def test_retiro_en_un_mes_partido_cierra_el_ultimo_tramo(self):
