@@ -21,8 +21,10 @@ from typing import Optional
 from pytz import timezone as _pytz_timezone
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.hazmat.backends import default_backend
 
 from lxml import etree
@@ -56,6 +58,9 @@ SIGNATURE_POLICY_URL = (
 )
 SIGNATURE_POLICY_DIGEST = 'dMoMvtcG5aIzgYo0tIsSQeVJBDnUnfSOfBpxXrmor0Y='
 
+# Certificados de la cadena que exige la regla DC25 del Anexo Técnico: hoja, intermedio y raíz.
+_CERTIFICADOS_MINIMOS = 3
+
 
 # =====================================================================
 # Carga de certificado desde certificate.certificate nativo
@@ -66,6 +71,49 @@ def _certificado_ilegible(certificate):
     raise UserError(certificate.env._(
         'No se puede firmar con el certificado «%(certificado)s»: el certificado, su llave privada o un certificado de su cadena se leen vacíos, o la llave está cifrada y la clave registrada falta o no '
         'corresponde. Vuelva a cargar el archivo del certificado como un certificado nuevo, con su clave, y déjelo de último en la compañía.', certificado=certificate.display_name))
+
+
+def _cadena_incompleta(certificate):
+    """Error único cuando del archivo cargado no sale la cadena completa. Nunca se firma con la hoja sola: la DIAN exige los tres certificados (regla DC25)."""
+    raise UserError(certificate.env._(
+        'No se puede firmar con el certificado «%(certificado)s»: de su archivo no sale la cadena completa (certificado, intermedio y raíz de la entidad certificadora), que la DIAN exige. Cargue como certificado nuevo el '
+        'archivo .p12 o .pfx que incluya los tres, con su clave, y déjelo de último en la compañía. Si su archivo no los trae, pídalo completo a la entidad certificadora.', certificado=certificate.display_name))
+
+
+def _emitido_por(certificado, emisor):
+    """``emisor`` firmó ``certificado``: nombre del emisor y, si la librería lo permite, la firma."""
+    if certificado.issuer != emisor.subject:
+        return False
+    verificar = getattr(certificado, 'verify_directly_issued_by', None)
+    if verificar is None:          # cryptography anterior a la 40: solo el nombre
+        return True
+    try:
+        verificar(emisor)
+    except (InvalidSignature, TypeError, ValueError):
+        return False
+    return True
+
+
+def _cadena_del_p12(certificate, hoja):
+    """Para el Odoo que no arma la cadena (``certificate.certificate`` sin ``_get_certificate_chain``): ``[hoja, intermedios..., raíz]`` tomada del propio .p12 del registro (``content`` y ``pkcs12_password``, como lo
+    abre el módulo nativo). Cada eslabón es el que firmó al anterior; lo que venga en el archivo y no sea de la cadena no entra. Sin raíz autofirmada o sin intermedio: UserError."""
+    registro = certificate.with_context(bin_size=False)
+    if not registro.content:
+        _cadena_incompleta(certificate)
+    clave = registro.pkcs12_password
+    try:
+        _llave, _certificado, otros = pkcs12.load_key_and_certificates(base64.b64decode(registro.content), clave.encode('utf-8') if clave else None)
+    except (TypeError, ValueError):          # no es un .p12 (un .pem o .der trae solo un certificado) o la clave no corresponde
+        _cadena_incompleta(certificate)
+    cadena = [hoja]
+    while not _emitido_por(cadena[-1], cadena[-1]):
+        emisor = next((c for c in otros if c not in cadena and _emitido_por(cadena[-1], c)), None)
+        if emisor is None:
+            _cadena_incompleta(certificate)
+        cadena.append(emisor)
+    if len(cadena) < _CERTIFICADOS_MINIMOS:
+        _cadena_incompleta(certificate)
+    return cadena
 
 
 def load_from_certificate(certificate) -> tuple:
@@ -89,6 +137,8 @@ def load_from_certificate(certificate) -> tuple:
     3 grupos ``Cert`` dentro de ``SigningCertificate`` -- antes esta
     función solo devolvía la hoja, dejando a ``sign_xml`` sin forma de
     construir los otros 2.
+
+    Un Odoo 19 que todavía no tiene ``_get_certificate_chain`` (imagen de junio de 2026) toma la cadena del propio .p12 (``_cadena_del_p12``).
 
     Args:
         certificate: recordset certificate.certificate (un solo registro,
@@ -126,6 +176,9 @@ def load_from_certificate(certificate) -> tuple:
     cert_obj = x509.load_pem_x509_certificate(pem_cert_bytes, default_backend())
     cert_pem = cert_obj.public_bytes(serialization.Encoding.PEM)
     cert_der = cert_obj.public_bytes(serialization.Encoding.DER)
+
+    if not hasattr(cert, '_get_certificate_chain'):          # Odoo 19 anterior a la cadena nativa: se arma desde el .p12
+        return private_key, cert_pem, cert_der, cert_obj, _cadena_del_p12(certificate, cert_obj)
 
     chain_records = cert._get_certificate_chain()
     if not all(chain_cert.with_context(bin_size=False).pem_certificate for chain_cert in chain_records):
