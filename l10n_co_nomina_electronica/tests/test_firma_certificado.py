@@ -11,11 +11,13 @@ from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import pkcs12
+from lxml import etree
 from cryptography.x509.oid import NameOID
 
 from odoo.addons.l10n_co_nomina_electronica.services import xml_signer
 from odoo.exceptions import UserError
-from odoo.tests.common import BaseCase, tagged
+from odoo.tests.common import BaseCase, TransactionCase, tagged
 
 NOMBRE = 'Certificado de Prueba Firma'
 PIDE_RECARGAR = 'Vuelva a cargar'
@@ -95,3 +97,111 @@ class TestCargaDeCertificado(BaseCase):
         hoja = self._certificado()
         hoja.cadena = [hoja, _Registro(display_name='Intermedio', pem_certificate=False)]
         self._pide_recargar(hoja)
+
+
+# ── Odoo 19 sin ``_get_certificate_chain``: la cadena sale del .p12 ─────────────────────────────
+
+_CLAVE = 'clave-prueba'
+
+
+def _pki(nombre_raiz='Raiz Prueba'):
+    """``{hoja, intermedio, raiz: (certificado, llave)}``: cadena real de tres niveles."""
+    def emitir(nombre, emisor=None, ca=True):
+        llave = rsa.generate_private_key(public_exponent=65537, key_size=2048, backend=default_backend())
+        sujeto = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, nombre)])
+        de, llave_emisora = (emisor[0].subject, emisor[1]) if emisor else (sujeto, llave)
+        certificado = (x509.CertificateBuilder().subject_name(sujeto).issuer_name(de).public_key(llave.public_key()).serial_number(x509.random_serial_number())
+                       .not_valid_before(datetime(2026, 1, 1)).not_valid_after(datetime(2036, 1, 1))
+                       .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+                       .sign(llave_emisora, hashes.SHA256(), default_backend()))
+        return certificado, llave
+    raiz = emitir(nombre_raiz)
+    intermedio = emitir('Intermedio Prueba', raiz)
+    return {'raiz': raiz, 'intermedio': intermedio, 'hoja': emitir('Empresa Prueba', intermedio, ca=False)}
+
+
+def _p12(pki, otros, clave=_CLAVE):
+    certificado, llave = pki['hoja']
+    return base64.b64encode(pkcs12.serialize_key_and_certificates(
+        b'prueba', llave, certificado, otros, serialization.BestAvailableEncryption(clave.encode())))
+
+
+def _xml_firmado(carga):
+    llave, cert_pem, cert_der, objeto, cadena = carga
+    xml = b'<NominaIndividual xmlns="dian:gov:co:facturaelectronica:NominaIndividual" xmlns:ext="%s"><ext:UBLExtensions/></NominaIndividual>' % xml_signer.NS_EXT.encode()
+    return etree.fromstring(xml_signer.sign_xml(xml, llave, cert_pem, cert_der, objeto, cadena))
+
+
+class _SinCadenaNativa(SimpleNamespace):
+    """``certificate.certificate`` de un Odoo sin ``_get_certificate_chain``."""
+    env = SimpleNamespace(_=_traducir)
+
+    def ensure_one(self):
+        pass
+
+    def with_context(self, **_contexto):
+        return self
+
+
+@tagged('post_install', '-at_install')
+class TestCadenaDesdeElP12(BaseCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.pki = _pki()
+        cls.hoja, cls.intermedio, cls.raiz = (cls.pki[n][0] for n in ('hoja', 'intermedio', 'raiz'))
+
+    def _certificado(self, contenido, clave=_CLAVE):
+        llave = self.pki['hoja'][1].private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        return _SinCadenaNativa(
+            display_name=NOMBRE, content=contenido, pkcs12_password=clave, pem_certificate=base64.b64encode(self.hoja.public_bytes(serialization.Encoding.PEM)),
+            private_key_id=_Registro(pem_key=base64.b64encode(llave), password=False))
+
+    def _no_firma(self, certificado):
+        with self.assertRaisesRegex(UserError, 'cadena completa') as caso:
+            xml_signer.load_from_certificate(certificado)
+        self.assertIn(NOMBRE, str(caso.exception))
+
+    def test_la_cadena_sale_ordenada_aunque_el_archivo_venga_desordenado_o_con_certificados_ajenos(self):
+        ajeno = _pki('Otra Raiz')['raiz'][0]
+        for otros in ([self.intermedio, self.raiz], [self.raiz, self.intermedio], [ajeno, self.raiz, self.intermedio, self.raiz]):
+            cadena = xml_signer.load_from_certificate(self._certificado(_p12(self.pki, otros)))[4]
+            self.assertEqual(cadena, [self.hoja, self.intermedio, self.raiz])
+
+    def test_un_intermedio_del_mismo_nombre_que_no_firmo_la_hoja_no_entra(self):
+        impostor = _pki()['intermedio'][0]
+        cadena = xml_signer.load_from_certificate(self._certificado(_p12(self.pki, [impostor, self.intermedio, self.raiz])))[4]
+        self.assertEqual(cadena, [self.hoja, self.intermedio, self.raiz])
+
+    def test_el_xml_se_firma_con_los_tres_certificados(self):
+        firmado = _xml_firmado(xml_signer.load_from_certificate(self._certificado(_p12(self.pki, [self.raiz, self.intermedio]))))
+        self.assertEqual(len(firmado.findall('.//{%s}SigningCertificate/{%s}Cert' % (xml_signer.NS_XADES, xml_signer.NS_XADES))), 3)
+
+    def test_sin_la_cadena_completa_no_se_firma(self):
+        for otros in (None, [self.intermedio], [self.raiz]):
+            self._no_firma(self._certificado(_p12(self.pki, otros)))
+
+    def test_con_clave_mala_sin_archivo_o_sin_ser_un_p12_no_se_firma(self):
+        completo = _p12(self.pki, [self.intermedio, self.raiz])
+        for certificado in (self._certificado(completo, clave='otra'), self._certificado(False),
+                            self._certificado(base64.b64encode(self.hoja.public_bytes(serialization.Encoding.PEM)), clave=False)):
+            self._no_firma(certificado)
+
+
+@tagged('post_install', '-at_install')
+class TestCadenaConElRegistroNativo(TransactionCase):
+    """Con un ``certificate.certificate`` real cargado desde un .p12 de tres niveles, sin simular ``load_from_certificate``."""
+
+    def test_el_registro_real_firma_con_hoja_intermedio_y_raiz(self):
+        pki = _pki()
+        hoja, intermedio, raiz = (pki[n][0] for n in ('hoja', 'intermedio', 'raiz'))
+        certificado = self.env['certificate.certificate'].create({
+            'name': NOMBRE, 'content': _p12(pki, [raiz, intermedio]), 'pkcs12_password': _CLAVE, 'company_id': self.env.company.id})
+        self.assertEqual(xml_signer._cadena_del_p12(certificado, hoja), [hoja, intermedio, raiz])
+        carga = xml_signer.load_from_certificate(certificado)
+        self.assertEqual(carga[3], hoja)
+        if not hasattr(certificado, '_get_certificate_chain'):          # con la cadena nativa manda el módulo ``certificate``, sin cambio
+            self.assertEqual(carga[4], [hoja, intermedio, raiz])
+            firmado = _xml_firmado(carga)
+            self.assertEqual(len(firmado.findall('.//{%s}SigningCertificate/{%s}Cert' % (xml_signer.NS_XADES, xml_signer.NS_XADES))), 3)
