@@ -155,8 +155,10 @@ class TestDocumentoPreparar(TransactionCase):
         doc = self._preparar(a1)['documentos']
         alerta = next(a for a in doc.alertas if a['key'] == 'dias_sin_nomina')
         self.assertTrue(alerta['confirmable'])
-        del_asistente = {a['key']: a for a in self.env['l10n.co.ne.documento.send']._ne_alertas_grupo({
-            'company': self.company, 'employee': self.emp_a, 'period': date(2026, 3, 1), 'recibos': a1, 'documento': doc, 'documentos': doc, 'motivos': []})}
+        envio = self.env['l10n.co.ne.documento.send']
+        with patch.object(type(envio), '_ne_es_produccion', lambda s, compania: True):          # en habilitación el asistente bloquea antes de mirar el mes
+            del_asistente = {a['key']: a for a in envio._ne_alertas_grupo({
+                'company': self.company, 'employee': self.emp_a, 'period': date(2026, 3, 1), 'recibos': a1, 'documento': doc, 'documentos': doc, 'motivos': []})}
         self.assertEqual(del_asistente['dias_sin_nomina']['confirma'], 'mes_incompleto')
         for texto in ('Empleado A', '16 a 30', self.contract_a.name):          # el 31 no cuenta
             self.assertIn(texto, alerta['message'])
