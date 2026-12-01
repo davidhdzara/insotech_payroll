@@ -74,3 +74,9 @@ class TestLiquidacionDatosExternos(TestRetefuenteMes):
         liquidacion._ne_liq_validar_datos()
         liquidacion.compute_sheet()
         self.assertFalse(liquidacion.l10n_co_ne_liq_datos_revisados)
+
+    def test_el_vencimiento_del_plazo_no_indemniza(self):
+        contrato = self._viejo(ingreso=date(2026, 1, 1))
+        contrato.l10n_co_ne_contract_type = '1'
+        liquidacion = self._liq(contrato, l10n_co_ne_liquidacion_cause='vencimiento_plazo')
+        self.assertFalse(liquidacion.line_ids.filtered(lambda l: l.code == 'CO_LIQ_INDEMNIZACION'))

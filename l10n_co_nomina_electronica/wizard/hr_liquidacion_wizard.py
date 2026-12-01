@@ -70,6 +70,7 @@ class L10nCoHrLiquidacionWizard(models.TransientModel):
             ('renuncia', 'Renuncia Voluntaria'),
             ('mutuo_acuerdo', 'Mutuo Acuerdo'),
             ('fin_obra', 'Terminación de Obra o Labor'),
+            ('vencimiento_plazo', 'Vencimiento del plazo pactado'),
             ('muerte', 'Muerte del Trabajador'),
         ],
         string='Causa de Retiro',
