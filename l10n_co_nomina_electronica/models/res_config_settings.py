@@ -139,6 +139,12 @@ class ResConfigSettings(models.TransientModel):
     l10n_co_ne_journal_bonificacion_id = fields.Many2one('account.journal', string='Diario — Bonificaciones Extraordinarias')
     l10n_co_ne_journal_cesantias_id = fields.Many2one('account.journal', string='Diario — Cesantías Anuales')
 
+    @api.onchange('l10n_co_ne_test_environment')
+    def _onchange_l10n_co_ne_test_environment(self):
+        # Q-44: sin ambiente de pruebas no hay proceso de certificación.
+        if not self.l10n_co_ne_test_environment:
+            self.l10n_co_ne_certification_process = False
+
     def get_values(self):
         res = super().get_values()
         # Los diarios de las estructuras colombianas solo se leen/escriben para una compania

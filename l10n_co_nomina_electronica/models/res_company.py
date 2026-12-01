@@ -912,6 +912,9 @@ class ResCompany(models.Model):
             # ambiente de pruebas real de la DIAN apaga el Modo Demo local.
             if company.l10n_co_ne_test_environment:
                 company.l10n_co_ne_demo_mode = False
+            elif company.l10n_co_ne_certification_process:
+                # Q-44: fuera del ambiente de pruebas no queda activo el proceso de certificación.
+                company.l10n_co_ne_certification_process = False
 
     def _compute_ne_demo_mode(self):
         for company in self:

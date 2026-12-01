@@ -66,7 +66,7 @@
                         <setting class="col-lg-12" invisible="l10n_co_ne_test_environment" help="Active este modo para poder probar los flujos de nómina electrónica solo con validaciones internas, pero sin respuesta del entorno de la DIAN.">
                             <field name="l10n_co_ne_demo_mode"/>
                         </setting>
-                        <setting class="col-lg-12" invisible="not l10n_co_ne_test_environment" help="Envía documentos de prueba de nómina electrónica con su certificado para lograr el estado 'Habilitado' en el portal de la DIAN.">
+                        <setting class="col-lg-12" invisible="not l10n_co_ne_test_environment and not l10n_co_ne_certification_process" help="Envía documentos de prueba de nómina electrónica con su certificado para lograr el estado 'Habilitado' en el portal de la DIAN.">
                             <field name="l10n_co_ne_certification_process"/>
                         </setting>
                         <setting string="Habilitación DIAN" invisible="not l10n_co_ne_certification_process" help="Metas de documentos que deben quedar Aceptados por la DIAN, y asistente para prepararlos y enviarlos usando el pipeline real de nómina.">
