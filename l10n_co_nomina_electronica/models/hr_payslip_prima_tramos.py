@@ -3,11 +3,10 @@
 """Prima de servicios cuando cambia el sueldo fijo (decisión de David, 30-nov-2026): la parte fija de la base es el promedio proporcional por tramos, cada tramo (sueldo y su auxilio de transporte) pesado por sus
 días. Vale para la prima de junio, la de diciembre y la prima de la liquidación. El CST art. 306 no fija la base.
 
-Como en v18, el sueldo de cada día sale de las nóminas confirmadas (``CO_BASICO``: valor día por el mes comercial), como en las cesantías. Los días del mes que se liquida sin nómina todavía
-llevan el sueldo vigente; los de meses anteriores sin nómina en el sistema, la novedad «Sueldo fijo promedio de los días sin nómina» o, sin ella, el vigente con aviso.
+El sueldo de cada día sale de la nómina general confirmada que lo cubre (``CO_BASICO``: valor día por el mes comercial), como en las cesantías. Un día sin nómina lleva el sueldo de la VERSIÓN del contrato en vigor ese día; en
+los meses anteriores al que se liquida, la novedad «Sueldo fijo promedio de los días sin nómina», si se digitó, manda sobre la versión. Si ningún dato cubre el día (ni nómina, ni novedad, ni versión), lleva el vigente y el recibo avisa.
 
-Porte a v19 (v18 .369): el contrato es la versión (``hr.version``). El sueldo vigente es el de la versión del mismo contrato en vigor al FIN de la ventana (el recibo toma la del inicio del periodo). Los días sin nómina llevan ese
-vigente, como en v18, no el de las versiones anteriores. NO ejecutado en Odoo."""
+Porte a v19 (v18 .369): el contrato es la versión (``hr.version``). El sueldo vigente es el de la versión del mismo contrato en vigor al FIN de la ventana (el recibo toma la del inicio del periodo). NO ejecutado en Odoo."""
 
 from datetime import timedelta
 
@@ -43,12 +42,17 @@ class HrPayslipPrimaTramos(models.Model):
         fin = self.date_to
         return max(self.version_id.sudo().contract_date_start, fin.replace(month=1 if fin.month <= 6 else 7, day=1)), fin, self.date_to
 
-    def _ne_prima_version_vigente(self, fin):
-        """La versión del MISMO contrato en vigor a ``fin`` (con ``sudo``); sin una anterior a ``fin``, la del recibo."""
+    def _ne_prima_version_del_dia(self, dia):
+        """La versión del MISMO contrato en vigor el ``dia`` (con ``sudo``); vacía si ninguna lo cubre."""
         self.ensure_one()
         propia = self.version_id.sudo()
-        del_contrato = propia.employee_id.version_ids.filtered(lambda v: v.contract_date_start == propia.contract_date_start and v.date_version <= fin)
-        return del_contrato.sorted('date_version')[-1:] or propia
+        del_contrato = propia.employee_id.version_ids.filtered(lambda v: v.contract_date_start == propia.contract_date_start and v.date_version <= dia)
+        return del_contrato.sorted('date_version')[-1:]
+
+    def _ne_prima_version_vigente(self, fin):
+        """La versión del contrato en vigor a ``fin``; sin ninguna que lo cubra, la del recibo."""
+        self.ensure_one()
+        return self._ne_prima_version_del_dia(fin) or self.version_id.sudo()
 
     def _ne_prima_auxilio(self, sueldo, fecha):
         self.ensure_one()
@@ -113,12 +117,17 @@ class HrPayslipPrimaTramos(models.Model):
                     sueldo = anterior if anterior is not None else (conocidos[0] if conocidos else vigente)
                 fecha = cubre[0][3].date_from
                 anterior = sueldo
-            elif dia < mes_que_se_liquida:
-                sueldo, fecha = externo if externo is not None else vigente, dia
-                if dia.replace(day=1) not in sin_nomina:
-                    sin_nomina.append(dia.replace(day=1))
+            elif dia < mes_que_se_liquida and externo is not None:
+                sueldo, fecha = externo, dia
             else:
-                sueldo, fecha = vigente, fecha_vigente
+                version = self._ne_prima_version_del_dia(dia)
+                if version:
+                    sueldo = self._ne_salario(version)
+                    fecha = dia if dia < mes_que_se_liquida else fecha_vigente
+                else:
+                    sueldo, fecha = vigente, dia if dia < mes_que_se_liquida else fecha_vigente
+                    if dia < mes_que_se_liquida and dia.replace(day=1) not in sin_nomina:
+                        sin_nomina.append(dia.replace(day=1))
             if abs(sueldo - vigente) <= _TOLERANCIA:
                 sueldo = vigente
             dias.append((dia, sueldo, fecha))
@@ -154,7 +163,7 @@ class HrPayslipPrimaTramos(models.Model):
         return [[str(t['desde']), str(t['hasta']), round(t['sueldo'], 2), round(t['auxilio'], 2), t['dias']] for t in detalle['tramos']]
 
     def _ne_textos_prima_fija(self):
-        """Avisos del recibo: rebaja de sueldo en la ventana (la prima no toma el último sueldo) y meses sin nómina pesados con el vigente."""
+        """Avisos del recibo: rebaja de sueldo en la ventana (la prima no toma el último sueldo) y meses sin ningún dato (ni nómina, ni novedad, ni versión) pesados con el vigente."""
         self.ensure_one()
         detalle = self._ne_prima_fija()
         if not detalle['aplica']:
@@ -168,6 +177,6 @@ class HrPayslipPrimaTramos(models.Model):
             textos.append(_('A %(empleado)s le bajó el sueldo en el periodo de la prima (antes %(antes)s, vigente %(vigente)s): la base fija es el promedio proporcional por días de cada sueldo, %(base)s con auxilio, no el último sueldo.',
                             empleado=self.employee_id.name, antes=', '.join(pesos(v) for v in mayores), vigente=pesos(detalle['vigente']), base=pesos(detalle['base'])))
         if detalle['sin_nomina'] and detalle['externo'] is None:
-            textos.append(_('No hay nóminas confirmadas de %(empleado)s en %(meses)s: la prima toma el sueldo vigente en esos días. Si era otro, digite la novedad «Sueldo fijo promedio de los días sin nómina (prima)» y recalcule.',
+            textos.append(_('No hay nóminas confirmadas ni registro del contrato de %(empleado)s en %(meses)s: la prima toma el sueldo vigente en esos días. Si era otro, digite la novedad «Sueldo fijo promedio de los días sin nómina (prima)» y recalcule.',
                             empleado=self.employee_id.name, meses=', '.join(format_date(self.env, mes, date_format='MMMM yyyy') for mes in detalle['sin_nomina'])))
         return textos

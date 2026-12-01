@@ -122,6 +122,8 @@ class TestPrimaTramos(MontajeRetencionMes):
     # ── días sin nómina y recibos sin sueldo ──
     def test_meses_sin_nomina_toman_el_vigente_con_aviso_o_la_novedad(self):
         contrato = self._trabajador(_ALTO)
+        contrato.date_version = date(2026, 4, 1)          # el contrato empieza en enero y su primer registro rige desde abril: de enero a marzo no hay ningún dato
+        self.assertEqual(contrato.contract_date_start, date(2026, 1, 1), 'Premisa: el contrato sigue empezando en enero')
         self._mes(contrato, 4)
         self._mes(contrato, 5)
         sin = self._de_prima(contrato)
@@ -185,11 +187,18 @@ class TestPrimaTramos(MontajeRetencionMes):
         provisionado = sum(self._total(r, 'CO_PROV_PRIMA') for r in meses)
         self.assertAlmostEqual(self._total(prima, 'CO_PRIMA_VALOR'), provisionado, delta=2.0)
 
-    def test_el_sueldo_vigente_es_el_del_final_aunque_el_recibo_tome_la_version_del_inicio(self):
-        """Solo v19: sin nóminas en el sistema y con un aumento a mitad del semestre, la prima toma el sueldo vigente al final, no el de la versión del recibo."""
+    def test_un_cambio_de_sueldo_en_meses_sin_nomina_sale_de_las_versiones(self):
+        """Solo v19: sin nóminas en el sistema y con un aumento en marzo, cada día lleva el sueldo de su versión, aunque el recibo tome la del inicio del semestre; no hace falta la novedad ni hay aviso."""
         contrato = self._trabajador()
         self._cambio(contrato, date(2026, 3, 1), _ALTO)
         prima = self._de_prima(contrato)
         self.assertEqual(prima.version_id, contrato, 'Premisa: el recibo lleva la versión del inicio')
-        self._comprobar(prima, _ALTO)
+        self._comprobar(prima, ((_BAJO + self._aux()) * 60 + _ALTO * 120) / 180)
         self.assertTrue(prima._ne_prima_tramos_huella())
+        self.assertNotIn('Sueldo fijo promedio de los días sin nómina', self._aviso(prima))
+
+    def test_la_novedad_digitada_manda_sobre_la_version_en_los_meses_sin_nomina(self):
+        contrato = self._trabajador()
+        self._cambio(contrato, date(2026, 3, 1), _ALTO)
+        prima = self._de_prima(contrato, novedades=[(_EXTERNO, _ALTO)])          # enero a mayo: la novedad; junio (el mes que se liquida): su versión
+        self._comprobar(prima, _ALTO)
