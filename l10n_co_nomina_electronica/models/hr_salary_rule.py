@@ -22,6 +22,27 @@ import re
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+# Q-45: de dónde sale el tercero de una línea del asiento de nómina (las dos columnas de «Cuentas Contables» usan esta lista).
+_NE_ORIGENES_DE_TERCERO = [
+    ('employee', 'El empleado'),
+    ('employee_eps', 'EPS del empleado'),
+    ('employee_afp', 'AFP del empleado'),
+    ('employee_ccf', 'Caja de compensación del empleado'),
+    ('employee_cesantias', 'Fondo de cesantías del empleado'),
+    ('liquidation_cesantias', 'Fondo de las cesantías anteriores que paga la liquidación'),
+    ('company_arl', 'ARL de la compañía'),
+    ('company_sena', 'SENA de la compañía'),
+    ('company_icbf', 'ICBF de la compañía'),
+    ('company_dian', 'DIAN (compañía)'),
+    ('contract_sindicato', 'Sindicato del contrato'),
+    ('contract_afc', 'Entidad AFC del contrato'),
+    ('contract_pension_voluntaria', 'Fondo de pensión voluntaria del contrato'),
+    ('contract_plan_complementario', 'Plan complementario del contrato'),
+    ('contract_cooperativa', 'Cooperativa del contrato'),
+    ('contract_educacion', 'Entidad de educación del contrato'),
+    ('distribution', 'Reparto por asignación salarial (embargos, libranzas)'),
+]
+
 # ──────────────────────────────────────────────────────────────────────────
 # Constantes: conceptos de deducción según el XML DIAN
 # ──────────────────────────────────────────────────────────────────────────
@@ -189,28 +210,16 @@ class HrSalaryRule(models.Model):
     # Tercero del asiento contable (contacto al que se paga lo causado)
     # ──────────────────────────────────────────────────────────────────
     l10n_co_tercero_origen = fields.Selection(
-        selection=[
-            ('employee_eps', 'EPS del empleado'),
-            ('employee_afp', 'AFP del empleado'),
-            ('employee_ccf', 'Caja de compensación del empleado'),
-            ('employee_cesantias', 'Fondo de cesantías del empleado'),
-            ('liquidation_cesantias', 'Fondo de las cesantías anteriores que paga la liquidación'),
-            ('company_arl', 'ARL de la compañía'),
-            ('company_sena', 'SENA de la compañía'),
-            ('company_icbf', 'ICBF de la compañía'),
-            ('company_dian', 'DIAN (compañía)'),
-            ('contract_sindicato', 'Sindicato del contrato'),
-            ('contract_afc', 'Entidad AFC del contrato'),
-            ('contract_pension_voluntaria', 'Fondo de pensión voluntaria del contrato'),
-            ('contract_plan_complementario', 'Plan complementario del contrato'),
-            ('contract_cooperativa', 'Cooperativa del contrato'),
-            ('contract_educacion', 'Entidad de educación del contrato'),
-            ('distribution', 'Reparto por asignación salarial (embargos, libranzas)'),
-        ],
-        string='Tercero del Asiento',
-        help='De dónde sale el contacto (partner) de la línea del asiento '
-             'contable en la cuenta por pagar de esta regla. Vacío: la línea '
-             'se genera sin tercero.',
+        selection=_NE_ORIGENES_DE_TERCERO,
+        string='Tercero de la cuenta por pagar',
+        help='De dónde sale el contacto (tercero) de la línea del asiento en la cuenta de crédito de la regla o, si la regla '
+             'solo tiene una cuenta, en esa. Vacío: la línea se genera sin tercero.',
+    )
+    l10n_co_tercero_origen_debito = fields.Selection(
+        selection=_NE_ORIGENES_DE_TERCERO,
+        string='Tercero de la cuenta débito',
+        help='Solo cuando la regla tiene cuenta de débito y de crédito: contacto de la línea de la cuenta de débito (el gasto o '
+             'la provisión). Vacío: esa línea se genera sin tercero.',
     )
 
     l10n_co_pila_origen_no_salarial = fields.Selection(
@@ -470,16 +479,39 @@ class HrSalaryRule(models.Model):
         'CO_LIQ_EMBARGO': 'distribution', 'CO_LIQ_LIBRANZAS': 'distribution',
         'CO_LIQ_SALUD': 'employee_eps', 'CO_LIQ_PENSION': 'employee_afp',
         'CO_LIQ_RETE': 'company_dian',
+        # Q-45: aportes de las estructuras de prima y bonificación
+        'CO_PRIMA_SALUD': 'employee_eps', 'CO_BON_SALUD': 'employee_eps',
+        'CO_PRIMA_PENSION': 'employee_afp', 'CO_BON_PENSION': 'employee_afp',
+        # Q-45: del empleado, lo que se le paga o se le provisiona, su neto y las deducciones sin entidad propia
+        **dict.fromkeys((
+            'CO_BASICO', 'CO_AUX_TRANS', 'CO_HED', 'CO_HEN', 'CO_HRN', 'CO_HEDDF', 'CO_HENDF', 'CO_HRDDF', 'CO_HRNDF',
+            'CO_COMISIONES', 'CO_BONIF_SAL', 'CO_BONIF_NOSAL', 'CO_AUX_ALIM', 'CO_VIATICOS_SAL', 'CO_VIATICOS_NOSAL',
+            'CO_DOTACION', 'CO_TELETRABAJO', 'CO_INC_COMUN', 'CO_INC_LABORAL', 'CO_LIC_MAT', 'CO_LIC_PAT', 'CO_LIC_REM',
+            'CO_LIC_NR', 'CO_VAC', 'CO_VAC_COMP', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INT_CES', 'CO_APOYO_SOST',
+            'CO_APOYO_SOST_PRAC', 'CO_BONIF_RET', 'CO_INDEMNIZ', 'CO_REINTEGRO_DEV',
+            'CO_LIQ_SALARIOS', 'CO_LIQ_PRIMA', 'CO_LIQ_CESANTIAS', 'CO_LIQ_INT_CES', 'CO_LIQ_VAC_DISFRUTADAS',
+            'CO_LIQ_LIC_REM', 'CO_LIQ_VACACIONES', 'CO_LIQ_INDEMNIZACION', 'CO_PRIMA_VALOR', 'CO_BON_VALOR',
+            'CO_PROV_PRIMA', 'CO_PROV_CESANTIAS', 'CO_PROV_INT_CES', 'CO_PROV_VACACIONES', 'CO_CES_INT', 'CO_CES_AJUSTE',
+            'CO_CES_INT_AJUSTE', 'CO_OTRAS_DED', 'CO_REINTEGRO_DED',
+            'CO_NETO', 'CO_LIQ_NETO', 'CO_PRIMA_NETO', 'CO_BON_NETO', 'CO_CES_NETO'), 'employee'),
     }
+    # Q-45: en las reglas con dos cuentas, la de débito es del empleado salvo en estas, que llevan el mismo tercero en las dos
+    # (aportes patronales: gasto y pasivo con la entidad).
+    _L10N_CO_MISMO_TERCERO_EN_DEBITO = (
+        'CO_SALUD_CIA', 'CO_PENSION_CIA', 'CO_ARL_CIA', 'CO_CCF_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA', 'CO_LIQ_CES_ANT')
 
     @api.model
     def _l10n_co_cargar_origen_tercero(self):
         """Asigna el origen del tercero a las reglas del modulo (todas las
         estructuras comparten codigo) que aun no lo tienen."""
+        todas = self.with_context(active_test=False)
         for code, origen in self._L10N_CO_TERCERO_ORIGEN_POR_CODIGO.items():
-            self.search([
+            todas.search([
                 ('code', '=', code), ('l10n_co_tercero_origen', '=', False),
             ]).write({'l10n_co_tercero_origen': origen})
+            todas.search([
+                ('code', '=', code), ('l10n_co_tercero_origen_debito', '=', False),
+            ]).write({'l10n_co_tercero_origen_debito': origen if code in self._L10N_CO_MISMO_TERCERO_EN_DEBITO else 'employee'})
         for code, origen in self._L10N_CO_ORIGEN_NO_SALARIAL_POR_CODIGO.items():
             self.search([
                 ('code', '=', code), ('l10n_co_pila_origen_no_salarial', '=', False),
@@ -500,12 +532,13 @@ class HrSalaryRule(models.Model):
         cuenta = (debito or credito) if total >= 0 else (credito or debito)
         return cuenta.display_name if cuenta else False
 
-    def _l10n_co_cuenta_pasivo(self):
-        """Cuenta por pagar de la regla: account_credit si existe (aportes
-        de empresa: gasto en debito, pasivo en credito); si no, account_debit
-        (deducciones: el monto negativo hace caer el pasivo en credito)."""
+    def _l10n_co_origen_de_la_cuenta(self, cuenta_id):
+        """Q-45: origen del tercero de la línea del asiento que va a ``cuenta_id``. Con cuentas de débito y de crédito distintas, la
+        de débito usa «Tercero de la cuenta débito»; la de crédito, o la única, «Tercero de la cuenta por pagar»."""
         self.ensure_one()
-        return self.account_credit or self.account_debit
+        if self.account_debit and self.account_credit and self.account_debit != self.account_credit and cuenta_id == self.account_debit.id:
+            return self.l10n_co_tercero_origen_debito
+        return self.l10n_co_tercero_origen
 
     # ──────────────────────────────────────────────────────────────────────
     # E-3a (doc 59 §20.2): la regla nativa NET de nuestras estructuras da el neto real del modulo

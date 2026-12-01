@@ -22,6 +22,7 @@
                     <group string="Asiento Contable" name="tercero_asiento">
                         <group>
                             <field name="l10n_co_tercero_origen"/>
+                            <field name="l10n_co_tercero_origen_debito"/>
                         </group>
                     </group>
 
@@ -82,7 +83,9 @@
                 <field name="name"/>
                 <field name="category_id"/>
                 <field name="account_debit"/>
+                <field name="l10n_co_tercero_origen_debito" optional="show"/>
                 <field name="account_credit"/>
+                <field name="l10n_co_tercero_origen" optional="show"/>
                 <field name="analytic_distribution" widget="analytic_distribution" optional="show" groups="analytic.group_analytic_accounting"/>
             </list>
         </field>
