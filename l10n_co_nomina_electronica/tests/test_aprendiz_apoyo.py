@@ -204,6 +204,27 @@ class TestAprendizApoyo(TransactionCase):
                     quien.write(dict(cambio))
         self.assertEqual((contrato.l10n_co_pila_tipo_cotizante, contrato.l10n_co_ne_contract_type), ('19', '4'))
 
+    def test_cambiar_solo_el_tipo_de_contrato_no_saca_ni_mete_el_aprendizaje_con_recibos_confirmados(self):
+        practica = self._aprendiz(PRACTICA, ' solo tipo')
+        self._recibo(practica, self.general, *MARZO).write({'state': 'done'})
+        dependiente = self._contrato('Cambio a Aprendiz', '01', '2', 3000000.0)
+        self._recibo(dependiente, self.general, *MARZO).write({'state': 'done'})
+        gestor = self._gestor_de_contratos()
+        for contrato, tipo in ((practica, '2'), (dependiente, '4')):
+            antes = contrato.l10n_co_ne_contract_type
+            for quien in (contrato, contrato.with_user(gestor)):
+                with self.assertRaisesRegex(UserError, 'CST art. 81'):
+                    quien.write({'l10n_co_ne_contract_type': tipo})
+            self.assertEqual(contrato.l10n_co_ne_contract_type, antes)
+        sin_recibos = self._aprendiz(PRACTICA, ' sin recibos solo tipo')
+        sin_recibos.write({'l10n_co_ne_contract_type': '2'})
+        incompleto = self._contrato('Tipo Vacio', '01', '2', 3000000.0)
+        incompleto.write({'state': 'draft'})
+        incompleto.l10n_co_ne_contract_type = False
+        self._recibo(incompleto, self.general, *MARZO, calcular=False).write({'state': 'done'})
+        incompleto.write({'l10n_co_ne_contract_type': '4'})          # completar un dato vacío sigue libre
+        self.assertEqual(incompleto.l10n_co_ne_contract_type, '4')
+
     def test_los_demas_cambios_de_tipo_se_permiten(self):
         sin_recibos = self._aprendiz(LECTIVA, ' sin recibos')
         sin_recibos.write({'l10n_co_pila_tipo_cotizante': '01', 'l10n_co_ne_contract_type': '2'})

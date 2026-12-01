@@ -182,9 +182,10 @@ class HrContract(models.Model):
             nuevo = (vals.get('l10n_co_pila_tipo_cotizante', actual[0]) or '', vals.get('l10n_co_ne_contract_type', actual[1]) or '')
             if nuevo == actual:
                 continue
-            if not Recibo._ne_regimen_de(nuevo[0], nuevo[1], fields.Date.context_today(contrato), contrato.employee_id.name)['causa_prestaciones']:
-                continue
-            for recibo in Recibo.search([('contract_id', '=', contrato.id), ('state', 'in', ('done', 'paid'))]):
+            hoy = fields.Date.context_today(contrato)
+            regimen = Recibo._ne_regimen_de(nuevo[0], nuevo[1], hoy, contrato.employee_id.name)
+            confirmados = Recibo.search([('contract_id', '=', contrato.id), ('state', 'in', ('done', 'paid'))])
+            for recibo in confirmados if regimen['causa_prestaciones'] else Recibo:
                 anterior = recibo._ne_regimen_cotizante()
                 if anterior['es_aprendiz'] and not anterior['causa_prestaciones']:
                     raise UserError(_(
@@ -192,6 +193,14 @@ class HrContract(models.Model):
                         '(práctica, formación dual o empleado): la antigüedad para prima, cesantías y vacaciones sale de la fecha de inicio del contrato y contaría esa etapa (Decreto 223 de 2026, art. '
                         '2.2.6.3.3.6, parágrafo 3). Cierre este contrato y cree un contrato nuevo, con su fecha de inicio y el sueldo que le corresponde (en la práctica, el apoyo de esa etapa).',
                         contrato=contrato.name, empleado=contrato.employee_id.name, recibo=recibo.name))
+            # El contrato de aprendizaje es de naturaleza propia (CST art. 81): ni pasa a ser otro ni otro pasa a serlo con recibos confirmados. Completar un dato vacío no es cambiar.
+            if not confirmados or not any(antes and antes != despues for antes, despues in zip(actual, nuevo)):
+                continue
+            if Recibo._ne_regimen_de(actual[0], actual[1], hoy, contrato.employee_id.name)['es_aprendiz'] != regimen['es_aprendiz']:
+                raise UserError(_(
+                    'El contrato «%(contrato)s» de %(empleado)s tiene recibos confirmados (por ejemplo «%(recibo)s») y el cambio lo convierte en un contrato de aprendizaje o deja de serlo. El aprendizaje es un '
+                    'contrato de naturaleza propia (CST art. 81, modificado por la Ley 2466 de 2025, art. 21): cierre este contrato y cree un contrato nuevo desde la fecha del cambio.',
+                    contrato=contrato.name, empleado=contrato.employee_id.name, recibo=confirmados[0].name))
 
     def _ne_validar_tipo_con_recibos(self, vals):
         """H-F3-04 (doc 117): la nómina electrónica y la PILA leen el tipo y el subtipo de cotizante del contrato de cada recibo, así que no se reescriben en un
