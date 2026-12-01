@@ -120,6 +120,17 @@ class TestDocumentoMerge(TransactionCase):
         self.assertEqual(len(doc['devengados']['Vacaciones']['VacacionesComunes']), 2)
         self.assertEqual(len(doc['devengados']['Vacaciones']['VacacionesCompensadas']), 1)
 
+    def test_en_cesantias_el_recibo_sin_intereses_no_aporta_porcentaje_y_dos_que_pagan_deben_coincidir(self):
+        def nodo(pago, porcentaje, intereses):
+            return {'devengados': {'Cesantias': {'Pago': pago, 'Porcentaje': porcentaje, 'PagoIntereses': intereses}}}
+        con, sin = nodo('0.00', '12.00', '40000.00'), nodo('4000000.00', '0.00', '0.00')
+        for recibos in ((con, sin), (sin, con)):
+            fusion = dm.fusionar_devengados(list(recibos))['Cesantias']
+            self.assertEqual(fusion, {'Pago': '4000000.00', 'Porcentaje': '12.00', 'PagoIntereses': '40000.00'})
+        self.assertEqual(dm.fusionar_devengados([sin, sin])['Cesantias']['Porcentaje'], '0.00')
+        with self.assertRaises(dm.ErrorFusion):
+            dm.fusionar_devengados([con, nodo('0.00', '13.00', '1000.00')])
+
     def test_porcentaje_distinto_en_el_mes_falla_con_error_claro(self):
         a, b = _recibo(), _recibo()
         b['deducciones']['Salud']['Porcentaje'] = '12.50'

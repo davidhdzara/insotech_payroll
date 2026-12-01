@@ -31,6 +31,13 @@
             <field name="country_id" ref="base.co"/>
         </record>
 
+        <!-- Intereses del año que se liquida pagados fuera del sistema (antes de usarlo): se restan en el recibo anual y en la liquidación. Sin regla. -->
+        <record id="input_co_int_ces_pag_ext" model="hr.payslip.input.type">
+            <field name="name">Intereses de cesantías de este año ya pagados fuera del sistema</field>
+            <field name="code">CO_INT_CES_PAG_EXT</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
         <record id="hr_payroll_structure_co_prima" model="hr.payroll.structure">
             <field name="name">Prima de Servicios - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
@@ -279,7 +286,7 @@ result = payslip._ne_neto_redondeado(result_rules, 'PREST')
             <field name="name">Liquidacion de Contrato - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
             <field name="country_id" ref="base.co"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_var_prima_ces'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_var_prima_ces')), (4, ref('input_co_int_ces_pag_ext'))]"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
         </record>
 
@@ -539,8 +546,9 @@ _dias = payslip._ne_dias_prestacion(_inicio_efectivo, _fecha_fin)
 _dias = min(_dias, payslip._rule_parameter('l10n_co_dias_anio_comercial', payslip.date_to))
 
 # Intereses sobre cesantias: pct_intereses_cesantias% anual proporcional
-result = _cesantias * (payslip._rule_parameter('l10n_co_pct_intereses_cesantias', payslip.date_to) / 100) / payslip._rule_parameter('l10n_co_dias_anio_comercial', payslip.date_to)
 result_qty = _dias
+# Se resta lo ya pagado en el año (nóminas y novedad de lo pagado fuera del sistema).
+result = payslip._ne_interes_sin_lo_pagado(_cesantias * (payslip._rule_parameter('l10n_co_pct_intereses_cesantias', payslip.date_to) / 100) / payslip._rule_parameter('l10n_co_dias_anio_comercial', payslip.date_to), _dias)
             </field>
             <field name="appears_on_payslip" eval="True"/>
             <field name="l10n_co_ne_dian_concept">InteresesCesantias</field>
@@ -1339,7 +1347,7 @@ result = payslip._ne_neto_redondeado(result_rules, 'DEV')
             <field name="country_id" ref="base.co"/>
             <field name="use_worked_day_lines" eval="False"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces')), (4, ref('input_co_ces_prov_ext')), (4, ref('input_co_int_ces_prov_ext'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces')), (4, ref('input_co_ces_prov_ext')), (4, ref('input_co_int_ces_prov_ext')), (4, ref('input_co_int_ces_pag_ext'))]"/>
         </record>
 
         <!-- ==================== CO_CES_VALOR ==================== -->
@@ -1385,8 +1393,9 @@ result = payslip._ne_total_regla(result_rules, 'CO_CES_VALOR') &gt; 0
             <field name="amount_python_compute">
 # Intereses = cesantías x porcentaje anual x días / año comercial (Ley 52 de 1975). Se pagan al trabajador.
 _fecha = payslip._ne_fecha_parametros()
-result = payslip._ne_total_regla(result_rules, 'CO_CES_VALOR') * (payslip._rule_parameter('l10n_co_pct_intereses_cesantias', _fecha) / 100) / payslip._rule_parameter('l10n_co_dias_anio_comercial', _fecha)
 result_qty = payslip._ne_dias_de_cesantias()
+# Se resta lo ya pagado en el año (nóminas y novedad de lo pagado fuera del sistema).
+result = payslip._ne_interes_sin_lo_pagado(payslip._ne_total_regla(result_rules, 'CO_CES_VALOR') * (payslip._rule_parameter('l10n_co_pct_intereses_cesantias', _fecha) / 100) / payslip._rule_parameter('l10n_co_dias_anio_comercial', _fecha), result_qty)
             </field>
             <field name="l10n_co_ne_ajustable" eval="True"/>
             <field name="l10n_co_ne_vigilar_habitualidad" eval="False"/>

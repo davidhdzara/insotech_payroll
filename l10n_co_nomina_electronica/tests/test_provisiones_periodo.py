@@ -231,7 +231,7 @@ class TestProvisionesPeriodo(TransactionCase):
         base = self._directas(recibo, CO_BASICO=1000000.0)
         fuera = {codigo: 90000.0 for codigo in (
             'CO_BONIF_NOSAL', 'CO_AUX_ALIM', 'CO_VIATICOS_NOSAL', 'CO_DOTACION', 'CO_TELETRABAJO', 'CO_APOYO_SOST', 'CO_BONIF_RET', 'CO_INDEMNIZ', 'CO_VAC_COMP',
-            'CO_INC_COMUN', 'CO_INC_LABORAL', 'CO_LIC_MAT', 'CO_LIC_PAT', 'CO_LIC_NR', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INT_CES')}
+            'CO_INC_COMUN', 'CO_INC_LABORAL', 'CO_LIC_MAT', 'CO_LIC_PAT', 'CO_LIC_NR', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INT_CES', 'CO_INT_CES_ANT')}
         real = self._directas(recibo, CO_BASICO=1000000.0, **fuera)
         for codigo, _xmlid in _REGLAS:
             self.assertAlmostEqual(real[codigo], base[codigo], delta=0.005, msg=codigo)

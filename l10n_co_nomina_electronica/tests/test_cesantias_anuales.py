@@ -22,8 +22,8 @@ _NOVEDAD = 'CO_VAR_PRIMA_CES'
 _EXTERNAS = ('CO_CES_PROV_EXT', 'CO_INT_CES_PROV_EXT')
 
 
-@tagged('post_install', '-at_install')
-class TestCesantiasAnuales(MontajeRetencionMes):
+class MontajeCesantiasAnuales(MontajeRetencionMes):
+    """Montaje compartido (sin pruebas propias): contratos, meses, recibo anual y cuentas."""
 
     @classmethod
     def setUpClass(cls):
@@ -76,6 +76,25 @@ class TestCesantiasAnuales(MontajeRetencionMes):
     def _aviso(self, recibo):
         recibo.invalidate_recordset(['l10n_co_ne_aviso_variables'])
         return recibo.l10n_co_ne_aviso_variables or ''
+
+    def _cuentas(self):
+        def cuenta(codigo, nombre, tipo):
+            return self.env['account.account'].create({'code': codigo, 'name': nombre, 'account_type': tipo, 'company_ids': [Command.set(self.company.ids)]})
+        cuentas = {
+            'prov_ces': cuenta('261005', 'Provisión cesantías', 'liability_current'), 'prov_int': cuenta('261505', 'Provisión intereses', 'liability_current'),
+            'fondo': cuenta('237010', 'Cesantías por pagar al fondo', 'liability_current'), 'gasto': cuenta('510530', 'Gasto cesantías', 'expense'),
+            'neto': cuenta('250599', 'Intereses por pagar', 'liability_payable')}
+        reglas = {r.code: r for r in self.anual.rule_ids}
+        reglas['CO_CES_VALOR'].write({'account_debit': cuentas['prov_ces'].id, 'account_credit': cuentas['fondo'].id})
+        reglas['CO_CES_INT'].write({'account_debit': cuentas['prov_int'].id})
+        reglas['CO_CES_AJUSTE'].write({'account_debit': cuentas['gasto'].id, 'account_credit': cuentas['prov_ces'].id})
+        reglas['CO_CES_INT_AJUSTE'].write({'account_debit': cuentas['gasto'].id, 'account_credit': cuentas['prov_int'].id})
+        reglas['NET'].write({'account_credit': cuentas['neto'].id})
+        return cuentas, reglas
+
+
+@tagged('post_install', '-at_install')
+class TestCesantiasAnuales(MontajeCesantiasAnuales):
 
     # ── el cálculo ──
     def test_anio_completo_cesantias_intereses_y_neto(self):
@@ -266,21 +285,6 @@ class TestCesantiasAnuales(MontajeRetencionMes):
         self.assertEqual(len(self.env['hr.payslip']._ne_comprobantes(recibo | diciembre)['grupos']), 2)
 
     # ── asiento ──
-    def _cuentas(self):
-        def cuenta(codigo, nombre, tipo):
-            return self.env['account.account'].create({'code': codigo, 'name': nombre, 'account_type': tipo, 'company_ids': [Command.set(self.company.ids)]})
-        cuentas = {
-            'prov_ces': cuenta('261005', 'Provisión cesantías', 'liability_current'), 'prov_int': cuenta('261505', 'Provisión intereses', 'liability_current'),
-            'fondo': cuenta('237010', 'Cesantías por pagar al fondo', 'liability_current'), 'gasto': cuenta('510530', 'Gasto cesantías', 'expense'),
-            'neto': cuenta('250599', 'Intereses por pagar', 'liability_payable')}
-        reglas = {r.code: r for r in self.anual.rule_ids}
-        reglas['CO_CES_VALOR'].write({'account_debit': cuentas['prov_ces'].id, 'account_credit': cuentas['fondo'].id})
-        reglas['CO_CES_INT'].write({'account_debit': cuentas['prov_int'].id})
-        reglas['CO_CES_AJUSTE'].write({'account_debit': cuentas['gasto'].id, 'account_credit': cuentas['prov_ces'].id})
-        reglas['CO_CES_INT_AJUSTE'].write({'account_debit': cuentas['gasto'].id, 'account_credit': cuentas['prov_int'].id})
-        reglas['NET'].write({'account_credit': cuentas['neto'].id})
-        return cuentas, reglas
-
     def _asiento(self, recibo):
         saldos = {}
         for linea in recibo._prepare_slip_lines(recibo.date_to, []):
@@ -334,7 +338,7 @@ class TestCesantiasAnuales(MontajeRetencionMes):
 
     def test_el_campo_del_empleado_solo_admite_fondos_de_cesantias(self):
         self.assertEqual(self.env['hr.employee']._fields['l10n_co_fondo_cesantias_id'].domain, [('l10n_co_entity_type', '=', 'cesantias')])
-        self.assertEqual(sorted(self.anual.input_line_type_ids.mapped('code')), sorted((_NOVEDAD,) + _EXTERNAS))
+        self.assertEqual(sorted(self.anual.input_line_type_ids.mapped('code')), sorted((_NOVEDAD, 'CO_INT_CES_PAG_EXT') + _EXTERNAS))          # .368: intereses pagados fuera del sistema
         self.assertIn(_NOVEDAD, self.liquidacion.input_line_type_ids.mapped('code'))
 
     # ── la novedad de la nómina general se detiene ──

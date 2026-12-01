@@ -16,7 +16,7 @@ Reglas (cardinalidades del XSD v1.0.6 de la caja de herramientas DIAN, leidas de
 - Listas [0..N] (HEDs..., Vacaciones, Incapacidades, Licencias, Bonificaciones, Libranzas...): se
   CONCATENAN, cada elemento es un hecho distinto (fechas propias).
 - ``Porcentaje`` (Salud, FondoPension, Cesantias, FondoSP): debe ser igual en todos los recibos; si cambia
-  dentro del mes se detiene con un error claro (no se promedia en silencio).
+  dentro del mes se detiene con un error claro (no se promedia en silencio). En ``Cesantias`` solo lo aportan los recibos que pagan intereses.
 - ``FechasPagos`` [1..N]: una fecha por cada fecha de pago distinta (la entrega quien llama, desde paid_date).
 - Trabajador, Pago, Empleador: iguales en todos los recibos (si no, error que nombra el campo).
 - Totales: suma de los totales de cada recibo; ComprobanteTotal = Devengados - Deducciones.
@@ -149,12 +149,27 @@ def _fusionar_grupos(recibos, seccion, nombre, grupos):
     return resultado if hay else None
 
 
+def _fusionar_cesantias(recibos):
+    """``Cesantias`` del mes. El ``Porcentaje`` es el de los intereses: un recibo sin intereses (``PagoIntereses`` en cero, p. ej. el anual o la liquidación cuando ya se pagaron en la nómina, que sale con
+    porcentaje 0) no lo aporta, así que no choca con el de los que sí los pagan. Entre los que pagan intereses sigue siendo igual para todos; si ninguno paga, el de los recibos."""
+    nodos = [d.get('devengados', {}).get('Cesantias') for d in recibos if d.get('devengados', {}).get('Cesantias')]
+    if any(_dec(nodo.get('PagoIntereses')) for nodo in nodos):
+        nodos = [nodo if _dec(nodo.get('PagoIntereses')) else {campo: valor for campo, valor in nodo.items() if campo != 'Porcentaje'} for nodo in nodos]
+    acum = None
+    for nodo in nodos:
+        acum = _sumar_nodo('Cesantias', acum, nodo)
+    return acum
+
+
 def fusionar_devengados(recibos):
     salida = {}
     for nombre in UNICOS_DEVENGADOS:
-        acum = None
-        for datos in recibos:
-            acum = _sumar_nodo(nombre, acum, datos.get('devengados', {}).get(nombre))
+        if nombre == 'Cesantias':
+            acum = _fusionar_cesantias(recibos)
+        else:
+            acum = None
+            for datos in recibos:
+                acum = _sumar_nodo(nombre, acum, datos.get('devengados', {}).get(nombre))
         if acum is not None:
             salida[nombre] = acum
     transporte = _fusionar_transporte(recibos)

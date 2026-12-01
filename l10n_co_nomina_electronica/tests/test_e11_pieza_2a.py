@@ -37,7 +37,7 @@ _EJEMPLOS_NO_AJUSTABLES = ('CO_SALUD_EMP', 'CO_PENSION_EMP', 'CO_FSP', 'CO_RETEF
                            'CO_PROV_PRIMA', 'CO_PROV_CESANTIAS', 'CO_PROV_INT_CES', 'CO_PROV_VACACIONES',                             # provisiones
                            'CO_IBC_SALARIAL', 'CO_IBC_SP', 'CO_DIAS_SP', 'CO_SS_BASE_IBC', 'CO_RETEFUENTE_BASE_GROSS',                 # bases y acumuladores
                            'CO_INC_COMUN', 'CO_LIC_MAT', 'CO_VAC',                                                                     # con efecto directo en el IBC
-                           'CO_AUX_TRANS', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INT_CES', 'CO_INDEMNIZ', 'CO_APOYO_SOST',                  # los calcula una fórmula de ley: a la baja es pagar de menos
+                           'CO_AUX_TRANS', 'CO_PRIMA', 'CO_CESANTIAS', 'CO_INT_CES', 'CO_INT_CES_ANT', 'CO_INDEMNIZ', 'CO_APOYO_SOST',                  # los calcula una fórmula de ley: a la baja es pagar de menos
                            'CO_NETO', 'CO_BRUTO')                                                                                     # totales
 _UNIDAD_REGLAS = {
     'CO_BASICO': 'dias', 'CO_AUX_TRANS': 'dias', 'CO_INC_COMUN': 'dias', 'CO_INC_LABORAL': 'dias', 'CO_LIC_MAT': 'dias',

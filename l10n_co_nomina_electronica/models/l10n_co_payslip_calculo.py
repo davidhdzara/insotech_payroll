@@ -203,6 +203,9 @@ class L10nCoPayslipCalculo(models.Model):
                     externo = recibo._ne_cesantias_provision_externa(codigo)
                     if externo:
                         valores.append(fila(nombre, externo))
+            pagado = recibo._ne_intereses_pagados()
+            if pagado:
+                valores.append(fila(_('Intereses ya pagados en el año (se restan)'), pagado))
         if not hay_promedio:
             return valores
         valores.append({'slip_id': recibo.id, 'sequence': siguiente(), 'display_type': 'line_section',
