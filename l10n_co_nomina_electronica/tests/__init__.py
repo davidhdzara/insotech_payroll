@@ -229,3 +229,4 @@ from . import test_asiento_importes_fijos
 from . import test_secuencias_al_instalar
 from . import test_certificacion_y_ambiente
 from . import test_demo_no_es_aceptado
+from . import test_exoneracion_114_1

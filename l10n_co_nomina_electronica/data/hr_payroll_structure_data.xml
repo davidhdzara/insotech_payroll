@@ -1843,22 +1843,9 @@ result = payslip._ne_neto_redondeado(result_rules, 'DEV')</field>
             <field name="struct_id" ref="hr_payroll_structure_co_nomina"/>
             <field name="condition_select">python</field>
             <field name="condition_python">
-# Exonerados si son beneficiarios de la Ley 1607/2012 (Art. 114-1 ET)
-# El aporte de salud del empleador (8.5%) se exonera para
-# empleados con salario &lt; 10 SMMLV en empresas que apliquen Art. 114-1
-# Criterio centralizado en res.company._is_exonerado_parafiscales --
-# unica fuente de verdad, compartida con CO_SENA_CIA/CO_ICBF_CIA y con
-# el wizard de PILA.
-# Exoneracion evaluada sin la base SLN (no es remuneracion devengada). Guia del Min. Salud a los
-# operadores de informacion, "Cotizante exonerado aporte patronal en salud y reporte de la novedad
-# SLN": exonerado + SLN => la tarifa de salud a reportar es cero, tanto en dias laborados como SLN.
-ibc_sp = result_rules['CO_IBC_SP']['total']
-ibc_sln = result_rules['CO_IBC_SLN']['total']
-# H-F1-09: el aprendiz en etapa LECTIVA no tiene exoneracion del 114-1: la salud es de la empresa en su integridad (decision del TL del 22-nov, NO VERIFICADO el 114-1 en la lectiva)
-if payslip._ne_regimen_cotizante()['etapa'] == 'lectiva':
-    result = True
-else:
-    result = not employee.company_id._is_exonerado_parafiscales(max(0.0, ibc_sp - ibc_sln), payslip.date_from)
+# E.T. art. 114-1: una sola decisión por trabajador y mes (hr.payslip._ne_exoneracion_114_1), la misma de SENA, ICBF y la PILA. Con licencia no remunerada y exonerado, la tarifa patronal de salud es cero también
+# en esos días (guía del Min. Salud a los operadores). El aprendiz en etapa lectiva no se exonera (decisión del TL del 22-nov).
+result = not payslip._ne_exonerado_114_1(result_rules)
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
@@ -1955,13 +1942,8 @@ result = ibc * payslip._rule_parameter('l10n_co_pct_ccf', payslip.date_from) / 1
             <field name="struct_id" ref="hr_payroll_structure_co_nomina"/>
             <field name="condition_select">python</field>
             <field name="condition_python">
-# Exonerados si son beneficiarios de la Ley 1607/2012 (Art. 114-1 ET)
-# Empleados con salario &lt; 10 SMMLV están exonerados para ciertos empleadores
-# Criterio centralizado en res.company._is_exonerado_parafiscales --
-# unica fuente de verdad, compartida con CO_SALUD_CIA/CO_ICBF_CIA y con
-# el wizard de PILA.
-ibc = result_rules['CO_IBC_PARAF']['total']  # IBC unico del recibo (H-017b)
-result = not employee.company_id._is_exonerado_parafiscales(ibc, payslip.date_from)
+# E.T. art. 114-1: la misma decisión por trabajador y mes que la salud patronal y la PILA (hr.payslip._ne_exoneracion_114_1). El aprendiz en etapa lectiva no paga parafiscales.
+result = payslip._ne_regimen_cotizante()['etapa'] != 'lectiva' and not payslip._ne_exonerado_114_1(result_rules)
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
@@ -1984,13 +1966,8 @@ result = ibc * payslip._rule_parameter('l10n_co_pct_sena', payslip.date_from) / 
             <field name="struct_id" ref="hr_payroll_structure_co_nomina"/>
             <field name="condition_select">python</field>
             <field name="condition_python">
-# Exonerados si son beneficiarios de la Ley 1607/2012 (Art. 114-1 ET)
-# Empleados con salario &lt; 10 SMMLV están exonerados para ciertos empleadores
-# Criterio centralizado en res.company._is_exonerado_parafiscales --
-# unica fuente de verdad, compartida con CO_SALUD_CIA/CO_SENA_CIA y con
-# el wizard de PILA.
-ibc = result_rules['CO_IBC_PARAF']['total']  # IBC unico del recibo (H-017b)
-result = not employee.company_id._is_exonerado_parafiscales(ibc, payslip.date_from)
+# E.T. art. 114-1: la misma decisión por trabajador y mes que la salud patronal y la PILA (hr.payslip._ne_exoneracion_114_1). El aprendiz en etapa lectiva no paga parafiscales.
+result = payslip._ne_regimen_cotizante()['etapa'] != 'lectiva' and not payslip._ne_exonerado_114_1(result_rules)
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">

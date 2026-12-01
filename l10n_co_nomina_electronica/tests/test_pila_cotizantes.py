@@ -17,8 +17,8 @@ from .test_pila_ubicacion_laboral import direccion_de_trabajo, ubicaciones_de_pr
 SALARIO = 3000000.0          # con 16 % de pensión (empleado + empleador): 480.000 el mes completo y 240.000 una quincena
 
 
-@tagged('post_install', '-at_install')
-class TestPilaCotizantesPorEmpleado(TransactionCase):
+class MontajePilaCotizantes(TransactionCase):
+    """Montaje compartido (sin pruebas propias): compañía, entidades y recibos confirmados."""
 
     @classmethod
     def setUpClass(cls):
@@ -40,12 +40,12 @@ class TestPilaCotizantesPorEmpleado(TransactionCase):
         cls.nomina = cls.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_nomina')
         cls.env['l10n.co.retefuente.uvt'].create({'year': '2026', 'company_id': cls.company.id, 'procedure': '1'})
 
-    def _contrato(self, nombre, documento, desde=date(2024, 1, 1), tipo='01', tipo_contrato='2'):
+    def _contrato(self, nombre, documento, desde=date(2024, 1, 1), tipo='01', tipo_contrato='2', salario=SALARIO, **extra):
         """Empleado con su contrato (devuelve la versión)."""
         _empleado, version = crear_empleado_con_contrato(
-            self.env, self.company, SALARIO, desde, self.tipo_quincenal, nombre=nombre, identification_id=documento, l10n_co_primer_nombre=nombre,
+            self.env, self.company, salario, desde, self.tipo_quincenal, nombre=nombre, identification_id=documento, l10n_co_primer_nombre=nombre,
             l10n_co_primer_apellido='Prueba', address_id=self.lugar.id, l10n_co_pila_eps_id=self.entidades['eps'].id, l10n_co_pila_afp_id=self.entidades['afp'].id,
-            l10n_co_pila_ccf_id=self.entidades['ccf'].id, l10n_co_pila_centro_trabajo='1', l10n_co_pila_tipo_cotizante=tipo, l10n_co_ne_contract_type=tipo_contrato)
+            l10n_co_pila_ccf_id=self.entidades['ccf'].id, l10n_co_pila_centro_trabajo='1', l10n_co_pila_tipo_cotizante=tipo, l10n_co_ne_contract_type=tipo_contrato, **extra)
         version.generate_work_entries(date(2026, 9, 1), date(2026, 9, 30))
         return version
 
@@ -88,6 +88,10 @@ class TestPilaCotizantesPorEmpleado(TransactionCase):
     @staticmethod
     def _campo(definicion, linea, nombre):
         return linea[[campo for campo, _formato in definicion].index(nombre)]
+
+
+@tagged('post_install', '-at_install')
+class TestPilaCotizantesPorEmpleado(MontajePilaCotizantes):
 
     def test_el_encabezado_cuenta_cotizantes_y_no_recibos(self):
         encabezado, detalle = self._archivo(self._planilla_del_mes())

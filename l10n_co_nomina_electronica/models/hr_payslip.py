@@ -319,6 +319,112 @@ class HrPayslip(models.Model):
                 continue
             recibo.l10n_co_ne_aviso_afiliacion = recibo._ne_texto_afiliacion([(recibo.employee_id.name, faltan)], ' ') if faltan else False
 
+    # ──────────────────────────────────────────────────────────────────
+    # Exoneración del art. 114-1 E.T.: UNA sola decisión por trabajador y mes, la misma para las reglas y la PILA
+    # ──────────────────────────────────────────────────────────────────
+    _NE_CODIGOS_IBC_114_1 = ('CO_IBC_SALARIAL', 'CO_IBC_REMUN', 'CO_IBC_PACTADOS', 'CO_IBC_INCAP', 'CO_IBC_SLN', 'CO_DIAS_SP', 'CO_DIAS_PARAF')
+
+    def _ne_valores_ibc_114_1(self, result_rules=None):
+        """Los acumuladores de IBC de este recibo: los del cálculo en curso (``result_rules``, al evaluar una regla) o los de sus líneas."""
+        self.ensure_one()
+        if result_rules is not None:
+            return {c: result_rules[c]['total'] if c in result_rules else 0.0 for c in self._NE_CODIGOS_IBC_114_1}
+        return {c: sum(self.line_ids.filtered(lambda l: l.code == c).mapped('total')) for c in self._NE_CODIGOS_IBC_114_1}
+
+    def _ne_otros_recibos_del_mes_114_1(self):
+        self.ensure_one()
+        return self.env['l10n.co.ibc.mensual']._recibos_del_mes(self.company_id, self.employee_id, self.date_to.replace(day=1)) - self
+
+    def _ne_salarial_del_mes_114_1(self, otros, actual):
+        """Lo salarial devengado en el mes (Ley 21/1982 art. 17: la base de parafiscales, recibo por recibo): este recibo y los demás confirmados del mes. Si el contrato del recibo cubre el mes entero, nunca menos
+        que su sueldo: la primera quincena no conoce la segunda (decisión del TL del 29-nov). Con ingreso o retiro a mitad de mes cuenta solo lo devengado, sin proyectar."""
+        self.ensure_one()
+        total = self._ne_ibc_parafiscales(actual['CO_IBC_SALARIAL'], actual['CO_DIAS_PARAF'])
+        for recibo in otros:
+            valores = recibo._ne_valores_ibc_114_1()
+            total += recibo._ne_ibc_parafiscales(valores['CO_IBC_SALARIAL'], valores['CO_DIAS_PARAF'])
+        inicio, fin = self.date_to.replace(day=1), fields.Date.end_of(self.date_to, 'month')
+        version = self.version_id.sudo()          # v19: el contrato son las fechas de contrato de la versión
+        if version.contract_date_start and version.contract_date_start <= inicio and (not version.contract_date_end or version.contract_date_end >= fin):
+            total = max(total, version.wage)
+        return total
+
+    def _ne_ibc_salud_del_mes_114_1(self, otros, actual):
+        """El ingreso base de salud del mes TAL COMO SALE en la línea de la PILA (el del consolidado: con el exceso no salarial del 40 %, piso, techo y la base de las licencias no remuneradas; en pesos enteros, como en el
+        archivo): el operador valida el campo 76 contra él (decisión del TL del 29-nov)."""
+        self.ensure_one()
+        de_otros = [recibo._ne_valores_ibc_114_1() for recibo in otros]
+
+        def suma(codigo):
+            return actual[codigo] + sum(v[codigo] for v in de_otros)
+        dias_mes = self._rule_parameter('l10n_co_dias_mes_comercial', self._ne_fecha_parametros())
+        dias = suma('CO_DIAS_SP')
+        factor = dias_mes / dias if self._ne_es_semanal() and dias > dias_mes else 1.0
+        incapacidades_y_sin_goce = (suma('CO_IBC_INCAP') + suma('CO_IBC_SLN')) * factor
+        return round(self._ne_ibc_limites(suma('CO_IBC_SALARIAL') * factor, incapacidades_y_sin_goce, suma('CO_IBC_REMUN') * factor, suma('CO_IBC_PACTADOS') * factor, int(min(dias, dias_mes))))
+
+    def _ne_exoneracion_114_1(self, result_rules=None):
+        """E.T. art. 114-1 para el trabajador de este recibo en su mes: ``False`` si quedan exonerados la salud patronal, el SENA y el ICBF; si no, el motivo (``'compania'``, ``'lectiva'``, ``'integral'``, ``'salarial'``
+        o ``'ibc_salud'``). Solo cuentan los pagos salariales (DIAN, conceptos 008380/2024 y 007196/2025); el salario integral nunca se exonera (MinSalud 201811600968251/2018); y con un ingreso base de salud del
+        tope o más (no salariales que pasan del 40 %) tampoco: la PILA exige «N» (Res. 2388/2016, anexo 2, num. 2.1.2.3.39; decisión del TL del 29-nov)."""
+        self.ensure_one()
+        compania = self.company_id
+        if not compania.l10n_co_ne_exoneration_1607:
+            return 'compania'
+        if self._ne_regimen_cotizante()['etapa'] == 'lectiva':      # H-F1-09: decisión del TL del 22-nov
+            return 'lectiva'
+        otros = self._ne_otros_recibos_del_mes_114_1()
+        if any((self | otros).version_id.mapped('l10n_co_ne_integral_salary')):
+            return 'integral'
+        actual = self._ne_valores_ibc_114_1(result_rules)
+        fecha = self._ne_fecha_parametros()
+        if not compania._is_exonerado_parafiscales(self._ne_salarial_del_mes_114_1(otros, actual), fecha):
+            return 'salarial'
+        if not compania._is_exonerado_parafiscales(self._ne_ibc_salud_del_mes_114_1(otros, actual), fecha):
+            return 'ibc_salud'
+        return False
+
+    def _ne_exonerado_114_1(self, result_rules=None):
+        return not self._ne_exoneracion_114_1(result_rules)
+
+    _NE_REGLAS_114_1 = ('CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA')
+
+    def _ne_exoneracion_huella(self):
+        """Lo que la exoneración lee de los otros recibos confirmados del mes (si cambian después de calcular, al confirmar se pide recalcular); ``None`` si el recibo no liquida salud patronal, SENA o ICBF, si la
+        compañía no usa la exoneración o si no hay otros confirmados: su huella no cambia."""
+        self.ensure_one()
+        if not (self.date_to and self.employee_id and self.company_id.l10n_co_ne_exoneration_1607 and self._ne_solo_colombia()
+                and set(self._NE_REGLAS_114_1) & set(self.struct_id.rule_ids.mapped('code'))):
+            return None
+        return sorted([r.id, bool(r.version_id.l10n_co_ne_integral_salary)] + [round(v, 2) for v in r._ne_valores_ibc_114_1().values()] for r in self._ne_otros_recibos_del_mes_114_1()) or None
+
+    l10n_co_ne_aviso_exoneracion = fields.Char(
+        string='Aviso de exoneración de aportes', compute='_compute_ne_aviso_exoneracion',
+        help='Solo para las vistas: aviso (no bloquea) cuando el ingreso base de salud del mes quita la exoneración del art. 114-1 E.T., o cuando recibos anteriores del mes se calcularon exonerados y el mes ya no lo está.')
+
+    @api.depends('state', 'employee_id', 'version_id', 'date_from', 'date_to', 'company_id', 'line_ids.code', 'line_ids.total')
+    def _compute_ne_aviso_exoneracion(self):
+        for recibo in self:
+            recibo.l10n_co_ne_aviso_exoneracion = False
+            if not (isinstance(recibo.id, int) and recibo.state in self._NE_ESTADOS_AVISO_AFILIACION and recibo.employee_id and recibo.version_id and recibo.date_to
+                    and recibo.company_id.l10n_co_ne_exoneration_1607 and recibo._ne_solo_colombia() and recibo.line_ids.filtered(lambda l: l.code == 'CO_IBC_SALARIAL')):
+                continue
+            try:
+                motivo = recibo._ne_exoneracion_114_1()
+                avisos = []
+                if motivo == 'ibc_salud':
+                    avisos.append(_('%(empleado)s: el ingreso base de salud del mes, como va en la PILA (con lo no salarial que pasa del 40 %% y la base de las licencias no remuneradas), llega al tope de la exoneración (art. 114-1 E.T.) aunque lo '
+                                    'salarial no llega. No se exonera (la PILA exige «N», anexo 2 de la Res. 2388, num. 2.1.2.3.39): se causan salud empresa, SENA e ICBF.', empleado=recibo.employee_id.name))
+                if motivo in ('salarial', 'ibc_salud', 'integral'):
+                    sin_aportes = recibo._ne_otros_recibos_del_mes_114_1().filtered(
+                        lambda r: any(r.line_ids.filtered(lambda l: l.code == 'CO_IBC_SALARIAL').mapped('total')) and not any(r.line_ids.filtered(lambda l: l.code == 'CO_SALUD_CIA').mapped('total')))
+                    if sin_aportes:
+                        avisos.append(_('Este mes %(empleado)s no queda exonerado, pero %(recibos)s se calculó sin salud empresa, SENA e ICBF. La PILA los liquida sobre todo el mes; el ajuste contable de esos recibos se hace a mano.',
+                                        empleado=recibo.employee_id.name, recibos=', '.join('«%s»' % r._ne_referencia() for r in sin_aportes)))
+            except UserError as error:
+                avisos = [error.args[0]]
+            recibo.l10n_co_ne_aviso_exoneracion = ' '.join(avisos) or False
+
     _NE_CODIGOS_RECARGO_DOMINICAL = ('CO_HEDDF', 'CO_HRDDF', 'CO_HENDF', 'CO_HRNDF')
 
     l10n_co_ne_aviso_descanso = fields.Char(
@@ -1859,6 +1965,7 @@ class HrPayslip(models.Model):
             promedio=recibo._ne_promedio_huella(),
             aparte=recibo._ne_rete_aparte_huella(),
             cesantias=recibo._ne_cesantias_huella(),
+            exoneracion=recibo._ne_exoneracion_huella(),
             riesgo=bool(recibo.version_id) and recibo.version_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
@@ -1880,7 +1987,7 @@ class HrPayslip(models.Model):
         raise UserError(_(
             'No se puede confirmar: la hoja de cálculo no está al día en %(cantidad)s recibo(s):\n%(recibos)s\n'
             'Cambiaron sus novedades, ajustes, días trabajados, datos del recibo, el salario o la clase de riesgo ARL del contrato, los días del periodo en que ese salario rige (un aumento o un cambio de fechas del '
-            'contrato), las ausencias del periodo o (en una prima) los recibos que promedia después del último cálculo, o la hoja se calculó antes de esta versión. Abra cada recibo, pulse «Calcular hoja», revise las líneas y vuelva a '
+            'contrato), las ausencias del periodo, los recibos confirmados del mes que deciden la exoneración de aportes o (en una prima) los recibos que promedia después del último cálculo, o la hoja se calculó antes de esta versión. Abra cada recibo, pulse «Calcular hoja», revise las líneas y vuelva a '
             'confirmar. «Recalcular la hoja entera» además rehace los días trabajados y descarta los que se hayan editado a mano.', cantidad=len(viejos), recibos='\n'.join(lineas)))
 
     def action_payslip_done(self):

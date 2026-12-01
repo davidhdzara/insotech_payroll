@@ -104,17 +104,17 @@ class TestSlnAportes(TransactionCase):
             self._linea(slip, 'CO_IBC_SP') * self._pct(slip, 'l10n_co_pct_salud_empleador'),
             delta=1)
 
-    def test_el_umbral_de_exoneracion_excluye_la_base_sln(self):
-        """Un salario justo bajo 10 SMMLV que con la base SLN lo superaría sigue exonerado."""
+    def test_el_ibc_de_salud_con_la_base_sln_en_el_tope_no_se_exonera(self):
+        """Decisión del TL (29-nov): el operador valida el campo 76 contra el IBC de salud reportado, que lleva la base de la licencia no remunerada; si llega a 10 SMMLV no se exonera aunque lo salarial no llegue."""
         self.company.l10n_co_ne_exoneration_1607 = True
         probe = self._recibo('Umbral0', 3000000.0, con_sln=False)
         tope = probe._rule_parameter('l10n_co_smmlv', probe.date_from) * probe._rule_parameter(
             'l10n_co_tope_exoneracion_smmlv', probe.date_from)
         salario = tope - _SLN / 2
         slip = self._recibo('Umbral', salario)
-        self.assertGreater(self._linea(slip, 'CO_IBC_SP'), 0)
-        # sin la base SLN el IBC < tope: sigue exonerado, aunque con la base lo superaría
-        self.assertEqual(self._linea(slip, 'CO_SALUD_CIA'), 0.0)
+        self.assertGreaterEqual(self._linea(slip, 'CO_IBC_SP'), tope)
+        self.assertGreater(self._linea(slip, 'CO_SALUD_CIA'), 0.0)
+        self.assertIn('Umbral', slip.l10n_co_ne_aviso_exoneracion)
 
     # ── PILA ──
     def _pila(self, cotiza, ibc_sp=3000000.0, exonerado=False):

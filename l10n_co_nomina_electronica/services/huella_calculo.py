@@ -28,7 +28,7 @@ def _ordenadas(filas):
     return sorted(filas, key=json.dumps)
 
 
-def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=None, riesgo=False, promedio=None, aparte=None, cesantias=None):
+def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=None, riesgo=False, promedio=None, aparte=None, cesantias=None, exoneracion=None):
     """Texto ``"<versión>:<sha256>"`` de los datos de un recibo.
 
     :param cabecera: (empleado_id, contrato_id, estructura_id, fecha_desde, fecha_hasta)
@@ -43,6 +43,7 @@ def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=Non
     :param promedio: lo que un recibo de prima lee de otros para promediar lo variable: ``[total, días, [[recibo_id, valor], ...]]``; ``None`` (los demás recibos) no cambia su huella
     :param aparte: lo que las retenciones de prima y retiro leen de otros recibos; ``None`` (recibo sin prima ni pagos de retiro) no cambia su huella
     :param cesantias: base de las cesantías y, en el recibo anual, lo causado en el año; ``None`` en los demás recibos
+    :param exoneracion: lo que la exoneración de aportes (E.T. 114-1) lee de otros recibos del mes; ``None`` (sin aportes patronales o sin otros confirmados) no cambia su huella
     """
     empleado, contrato, estructura, desde, hasta = cabecera
     datos = {
@@ -62,5 +63,7 @@ def huella(cabecera, salario, tramo, entradas, dias, ajustes, ausencias, mes=Non
         datos['aparte'] = aparte
     if cesantias is not None:
         datos['cesantias'] = cesantias
+    if exoneracion is not None:
+        datos['exoneracion'] = exoneracion
     texto = json.dumps(datos, sort_keys=True, separators=(',', ':'))
     return '%s:%s' % (VERSION, hashlib.sha256(texto.encode('utf-8')).hexdigest())
