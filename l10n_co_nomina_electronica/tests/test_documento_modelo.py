@@ -113,9 +113,10 @@ class TestDocumentoModelo(TransactionCase):
         self.assertEqual(doc.state, 'invoice_accepted')
 
     def test_los_estados_son_solo_los_cuatro_nativos(self):
+        # Q-44: además de los cuatro nativos, «Validado en demo (no enviado)»: lo validado sin la DIAN no puede figurar como aceptado
         self.assertEqual(
             {valor for valor, _etiqueta in self.env['l10n.co.ne.documento']._fields['state'].selection},
-            {'invoice_sending_failed', 'invoice_pending', 'invoice_rejected', 'invoice_accepted'})
+            {'invoice_sending_failed', 'invoice_pending', 'invoice_rejected', 'invoice_accepted', 'invoice_demo'})
 
     # ── Migración de estados (.210, doc 53 §26b) ─────────────────────
     def _migracion_pre(self):

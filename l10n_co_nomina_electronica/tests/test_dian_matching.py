@@ -292,7 +292,7 @@ class TestDianStateTransitions(TestDianMatchingCommon):
         self.signer_patcher = patch(
             'odoo.addons.l10n_co_nomina_electronica.models.hr_payslip.xml_signer.'
             'load_from_certificate',
-            return_value=(b'fake-key', b'fake-cert-pem', b'fake-cert-der', object(), []),
+            return_value=(b'fake-key', b'fake-cert-pem', b'fake-cert-der', object(), [object()] * 3),          # Q-147: para enviar la cadena trae hoja, intermedio y raíz
         )
         self.signer_patcher.start()
         self.addCleanup(self.signer_patcher.stop)

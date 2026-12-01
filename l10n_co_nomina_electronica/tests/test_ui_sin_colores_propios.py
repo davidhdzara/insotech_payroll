@@ -49,7 +49,7 @@ class TestUiSinColoresPropios(TransactionCase):
         de_estado = [b for b in banners if 'l10n_co_ne_state' in (b.get('invisible') or '')]
         avisos = {campo: [b for b in banners if campo in (b.get('invisible') or '')]
                   for campo in ('l10n_co_ne_aviso_periodicidad', 'l10n_co_ne_aviso_afiliacion', 'l10n_co_ne_aviso_ibc_anterior', 'l10n_co_ne_aviso_tipo_trabajador', 'l10n_co_ne_aviso_descanso', 'l10n_co_ne_aviso_segmento', 'l10n_co_ne_rete_faltante', 'l10n_co_ne_aviso_exoneracion')}
-        self.assertEqual(len(de_estado), 3, 'Se esperaban los 3 banners de estado NE (sent/uncertain/rejected).')
+        self.assertEqual(len(de_estado), 4, 'Se esperaban los 4 banners de estado NE (sent/uncertain/rejected y, desde Q-44, demo).')
         for campo, encontrados in avisos.items():
             self.assertEqual(len(encontrados), 1, 'Se esperaba un solo aviso con el campo %s.' % campo)
         self.assertEqual(len(banners), len(de_estado) + sum(len(b) for b in avisos.values()), 'Hay un banner sin clasificar.')
