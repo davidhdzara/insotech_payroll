@@ -91,12 +91,13 @@ class TestNotaAjusteEnviar(DocumentoFixture, TransactionCase):
         self.assertTrue(self.padre.eliminado)
         self.assertEqual(self.padre.eliminado_por_id, nota)
 
-    def test_eliminar_en_modo_demo_elimina_al_padre(self):
+    def test_eliminar_en_modo_demo_no_elimina_al_padre(self):
         nota = self._nota_lista('2')
         self.company.l10n_co_ne_demo_mode = True
         nota._ne_enviar_uno()
         self.soap.assert_not_called()
-        self.assertTrue(self.padre.eliminado)
+        self.assertEqual(nota.state, 'invoice_demo')
+        self.assertFalse(self.padre.eliminado)
 
     def test_eliminar_pendiente_y_rechazada_no_cambian_al_padre(self):
         nota = self._nota_lista('2')

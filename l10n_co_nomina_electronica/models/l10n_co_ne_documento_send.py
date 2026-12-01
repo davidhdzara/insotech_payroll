@@ -101,7 +101,7 @@ class L10nCoNeDocumentoSend(models.AbstractModel):
                             'para incluirlos.'))
             if doc.eliminado or doc.legacy:
                 alerta('no_aplica', 'danger', _('El documento "%s" está eliminado o migrado: no se envía.', doc.display_name))
-            if doc.segmento > 1 and not doc.is_adjustment and (not doc.state or doc._ne_rechazado_por_regenerar()):
+            if doc.segmento > 1 and not doc.is_adjustment and (not doc._ne_estado_ante_dian() or doc._ne_rechazado_por_regenerar()):
                 # H-F3-04 (Q7 del TL): el segundo documento espera, sin error, a que el anterior sea aceptado. ``warning``, no ``danger``: un problema del segmento 2 no debe bloquear el envío del 1.
                 try:
                     espera = doc._ne_espera_anterior()
@@ -269,8 +269,9 @@ class L10nCoNeDocumentoSend(models.AbstractModel):
                 try:
                     with self.env.cr.savepoint():
                         por_regenerar = doc._ne_rechazado_por_regenerar()
-                        if (doc.state in (False, 'invoice_sending_failed') or por_regenerar) and not doc.is_being_sent:
-                            if not doc.state or por_regenerar:
+                        estado = doc._ne_estado_ante_dian()
+                        if (estado in (False, 'invoice_sending_failed') or por_regenerar) and not doc.is_being_sent:
+                            if not estado or por_regenerar:
                                 # Sin envío previo o rechazado: se (re)genera el XML vigente (el número, según ``_ne_numero_se_conserva``);
                                 # un envío fallido se reintenta con el MISMO XML y no se regenera.
                                 doc.action_generar_xml()

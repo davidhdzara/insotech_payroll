@@ -73,6 +73,6 @@ class L10nCoNeConsecutivo(models.Model):
                            CASE WHEN i.state = 'invoice_rejected' THEN NULLIF(LEAD(i.numero) OVER (PARTITION BY i.documento_id ORDER BY i.id), i.numero) END AS reemplazado_por
                       FROM l10n_co_ne_documento_intento i
                       JOIN l10n_co_ne_documento d ON d.id = i.documento_id
-                     WHERE i.numero IS NOT NULL
+                     WHERE i.numero IS NOT NULL AND i.state != 'invoice_demo'
                   ) u
             )""")

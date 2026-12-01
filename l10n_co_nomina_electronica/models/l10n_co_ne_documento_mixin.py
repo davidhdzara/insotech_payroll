@@ -72,6 +72,7 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
             ('sent', 'Enviado a DIAN'),
             ('uncertain', 'Envío incierto - requiere conciliación'),
             ('accepted', 'Aceptado por DIAN'),
+            ('demo', 'Validado en demo (no enviado)'),
             ('rejected', 'Rechazado por DIAN'),
             ('eliminated', 'Eliminado por nota de ajuste'),
         ],
@@ -503,7 +504,7 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
         self._ne_exigir_administrador_de_nomina()
         self._ne_bloquear_si_va_en_documento()
         self._ne_exigir_no_reembolsado()
-        if self.l10n_co_ne_state not in ('generated', 'rejected'):
+        if self.l10n_co_ne_state not in ('generated', 'rejected', 'demo'):
             raise UserError(_(
                 'Solo puede enviar a la DIAN documentos en estado '
                 '"XML Generado" o "Rechazado". Estado actual: %s',
@@ -529,10 +530,9 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
             # action_generate_ne_xml() -- este modo únicamente evita la
             # transmisión real SendNominaSync al webservice de la DIAN.
             # No aplica a action_send_test_set() (habilitación real).
-            self.l10n_co_ne_state = 'accepted'
+            self.l10n_co_ne_state = 'demo'          # Q-44: nunca «Aceptado» sin la DIAN ni elimina el original
             if self.l10n_co_ne_consecutive:
                 self.number = self.l10n_co_ne_consecutive
-            self._ne_marcar_original_eliminado()
             self.message_post(
                 body=_(
                     'Nómina electrónica %s validada localmente en Modo '
@@ -756,7 +756,7 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
         """Envía múltiples XMLs firmados a la DIAN."""
         self._ne_exigir_administrador_de_nomina()
         records = self.filtered(
-            lambda p: p.l10n_co_ne_state in ('generated', 'rejected')
+            lambda p: p.l10n_co_ne_state in ('generated', 'rejected', 'demo')
         )
         if not records:
             raise UserError(_('No hay nóminas con XML generado pendientes de envío.'))
@@ -788,7 +788,7 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
         self._ne_exigir_administrador_de_nomina()      # H-F2-03: llega al certificado: solo el administrador de nomina
         self._ne_bloquear_si_va_en_documento()
         records = self.filtered(
-            lambda p: p.l10n_co_ne_state in ('generated', 'uncertain')
+            lambda p: p.l10n_co_ne_state in ('generated', 'uncertain', 'demo')
         )
         records._ne_exigir_no_reembolsado()
         if not records:

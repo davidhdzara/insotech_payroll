@@ -228,3 +228,4 @@ from . import test_libranza_deshacer
 from . import test_pila_redondeo
 from . import test_embargo_saldo
 from . import test_certificacion_y_ambiente
+from . import test_demo_no_es_aceptado

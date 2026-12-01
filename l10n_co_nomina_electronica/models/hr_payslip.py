@@ -2293,7 +2293,7 @@ class HrPayslip(models.Model):
         if not documento:
             return documento
         return documento._ne_cadena().filtered(
-            lambda d: d.is_adjustment and d.adjustment_type == '1' and d.state in (False, 'invoice_rejected')
+            lambda d: d.is_adjustment and d.adjustment_type == '1' and d._ne_estado_ante_dian() in (False, 'invoice_rejected')
             and not d.is_being_sent and not d.incierto and not d.eliminado)[:1]
 
     def _ne_puede_registrar_dias(self):
@@ -2349,7 +2349,7 @@ class HrPayslip(models.Model):
         if confirmado:
             notas.append(_('El recibo está confirmado: no se recalculó la hoja ni cambió el asiento.'))
         for documento in self.l10n_co_ne_documento_id.sudo() | self._ne_nota_por_corregir():
-            if not documento.state and documento.xml_attachment_id:
+            if not documento._ne_estado_ante_dian() and documento.xml_attachment_id:
                 documento.write({'xml_attachment_id': False, 'cune': False, 'etapa': 'draft'})
                 notas.append(_('El XML generado de la nota de ajuste se descartó: genérelo de nuevo.') if documento.is_adjustment
                              else _('El XML generado del documento mensual se descartó: genérelo de nuevo.'))

@@ -27,6 +27,10 @@
                             invisible="not eliminado"/>
                     <widget name="web_ribbon" title="Envío incierto" bg_color="text-bg-warning"
                             invisible="not incierto or eliminado"/>
+                    <div class="alert alert-warning" role="alert" name="ne_demo" invisible="state != 'invoice_demo'">
+                        <strong>Validado en demo: no se envió a la DIAN.</strong>
+                        Apague «DIAN Modo Demo» en Ajustes y use «Enviar y Procesar» para reportarlo.
+                    </div>
                     <div class="oe_title">
                         <h1><field name="name"/></h1>
                     </div>
@@ -144,7 +148,7 @@
                 <field name="period"/>
                 <separator/>
                 <filter string="Por transmitir" name="por_transmitir"
-                        domain="[('state', 'in', (False, 'invoice_sending_failed', 'invoice_rejected')), ('eliminado', '=', False)]"/>
+                        domain="[('state', 'in', (False, 'invoice_sending_failed', 'invoice_rejected', 'invoice_demo')), ('eliminado', '=', False)]"/>
                 <filter string="Pendientes" name="pendientes" domain="[('state', '=', 'invoice_pending')]"/>
                 <filter string="Aceptados" name="aceptados" domain="[('state', '=', 'invoice_accepted')]"/>
                 <filter string="Rechazados" name="rechazados" domain="[('state', '=', 'invoice_rejected')]"/>

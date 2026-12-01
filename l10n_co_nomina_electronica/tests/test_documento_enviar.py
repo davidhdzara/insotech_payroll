@@ -263,7 +263,7 @@ class TestDocumentoEnviar(DocumentoFixture, TransactionCase):
         self.company.l10n_co_ne_demo_mode = True
         intento = self.doc._ne_enviar_uno()
         self.soap.assert_not_called()
-        self.assertEqual(intento.state, 'invoice_accepted')
+        self.assertEqual((intento.state, self.doc.state), ('invoice_demo', 'invoice_demo'))
         self.assertIn('Modo Demo', intento.message)
         self.assertFalse(intento.exchange_id)
 
