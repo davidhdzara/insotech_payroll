@@ -212,14 +212,14 @@ class HrSalaryRule(models.Model):
     l10n_co_tercero_origen = fields.Selection(
         selection=_NE_ORIGENES_DE_TERCERO,
         string='Tercero de la cuenta por pagar',
-        help='De dónde sale el contacto (tercero) de la línea del asiento en la cuenta de crédito de la regla o, si la regla '
-             'solo tiene una cuenta, en esa. Vacío: la línea se genera sin tercero.',
+        help='De dónde sale el contacto (tercero) de la línea del asiento en la cuenta que se acredita (en un devengo o aporte, la cuenta de crédito de la regla; en '
+             'un descuento, cuyo valor es negativo, la cuenta de débito de la regla) o, si la regla solo tiene una cuenta, en esa. Vacío: la línea se genera sin tercero.',
     )
     l10n_co_tercero_origen_debito = fields.Selection(
         selection=_NE_ORIGENES_DE_TERCERO,
         string='Tercero de la cuenta débito',
-        help='Solo cuando la regla tiene cuenta de débito y de crédito: contacto de la línea de la cuenta de débito (el gasto o '
-             'la provisión). Vacío: esa línea se genera sin tercero.',
+        help='Solo cuando la regla tiene cuenta de débito y de crédito: contacto de la línea de la cuenta que se debita (en un devengo o aporte, la cuenta de débito '
+             'de la regla: el gasto o la provisión; en un descuento, la cuenta de crédito de la regla: lo que se le retiene al empleado). Vacío: esa línea se genera sin tercero.',
     )
 
     l10n_co_pila_origen_no_salarial = fields.Selection(
@@ -531,12 +531,25 @@ class HrSalaryRule(models.Model):
         cuenta = (debito or credito) if total >= 0 else (credito or debito)
         return cuenta.display_name if cuenta else False
 
-    def _l10n_co_origen_de_la_cuenta(self, cuenta_id):
-        """Q-45: origen del tercero de la línea del asiento que va a ``cuenta_id``. Con cuentas de débito y de crédito distintas, la
-        de débito usa «Tercero de la cuenta débito»; la de crédito, o la única, «Tercero de la cuenta por pagar»."""
+    def _ne_es_descuento(self):
+        """Por la naturaleza de la regla (su categoría o una superior es de deducciones), no por el signo del valor: un reembolso invierte los montos y sigue siendo un descuento."""
         self.ensure_one()
-        if self.account_debit and self.account_credit and self.account_debit != self.account_credit and cuenta_id == self.account_debit.id:
-            return self.l10n_co_tercero_origen_debito
+        categoria = self.category_id
+        while categoria:
+            if categoria.code in ('DEDU', 'DED'):
+                return True
+            categoria = categoria.parent_id
+        return False
+
+    def _l10n_co_origen_de_la_cuenta(self, cuenta_id):
+        """Q-45: origen del tercero de la línea del asiento que va a ``cuenta_id``. Con cuentas de débito y de crédito distintas, «Tercero de la cuenta débito» va en la que normalmente se debita y «Tercero de la
+        cuenta por pagar» en la otra. En un devengo o aporte se debita la cuenta de débito de la regla; en un descuento su valor es negativo, así que la cuenta de débito de la regla recibe el crédito (el pasivo con
+        la entidad) y la que se debita es la de crédito. Con una sola cuenta, «Tercero de la cuenta por pagar»."""
+        self.ensure_one()
+        if self.account_debit and self.account_credit and self.account_debit != self.account_credit:
+            se_debita = self.account_credit if self._ne_es_descuento() else self.account_debit
+            if cuenta_id == se_debita.id:
+                return self.l10n_co_tercero_origen_debito
         return self.l10n_co_tercero_origen
 
     # ──────────────────────────────────────────────────────────────────────
