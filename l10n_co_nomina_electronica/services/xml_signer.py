@@ -94,8 +94,14 @@ def _emitido_por(certificado, emisor):
     return True
 
 
+def _cadena_completa(cadena, hoja):
+    """``cadena`` es ``[hoja, intermedios..., raíz]``: al menos tres certificados, la hoja de primera, cada uno firmado por el siguiente y el último firmado por sí mismo. La misma exigencia para las dos fuentes."""
+    return (len(cadena) >= _CERTIFICADOS_MINIMOS and cadena[0] == hoja and all(_emitido_por(uno, siguiente) for uno, siguiente in zip(cadena, cadena[1:]))
+            and _emitido_por(cadena[-1], cadena[-1]))
+
+
 def _cadena_del_p12(certificate, hoja):
-    """Para el Odoo que no arma la cadena (``certificate.certificate`` sin ``_get_certificate_chain``): ``[hoja, intermedios..., raíz]`` tomada del propio .p12 del registro (``content`` y ``pkcs12_password``, como lo
+    """Cuando el Odoo no arma la cadena o la arma incompleta: ``[hoja, intermedios..., raíz]`` tomada del propio .p12 del registro (``content`` y ``pkcs12_password``, como lo
     abre el módulo nativo). Cada eslabón es el que firmó al anterior; lo que venga en el archivo y no sea de la cadena no entra. Sin raíz autofirmada o sin intermedio: UserError."""
     registro = certificate.with_context(bin_size=False)
     if not registro.content:
@@ -111,7 +117,7 @@ def _cadena_del_p12(certificate, hoja):
         if emisor is None:
             _cadena_incompleta(certificate)
         cadena.append(emisor)
-    if len(cadena) < _CERTIFICADOS_MINIMOS:
+    if not _cadena_completa(cadena, hoja):
         _cadena_incompleta(certificate)
     return cadena
 
@@ -138,7 +144,8 @@ def load_from_certificate(certificate) -> tuple:
     función solo devolvía la hoja, dejando a ``sign_xml`` sin forma de
     construir los otros 2.
 
-    Un Odoo 19 que todavía no tiene ``_get_certificate_chain`` (imagen de junio de 2026) toma la cadena del propio .p12 (``_cadena_del_p12``).
+    Un Odoo 19 que todavía no tiene ``_get_certificate_chain`` (imagen de junio de 2026), o cuya cadena nativa sale incompleta, toma la cadena del propio .p12 (``_cadena_del_p12``). Nunca se firma sin la cadena
+    completa (``_cadena_completa``): si tampoco sale del archivo, UserError.
 
     Args:
         certificate: recordset certificate.certificate (un solo registro,
@@ -192,15 +199,8 @@ def load_from_certificate(certificate) -> tuple:
         )
         for chain_cert in chain_records
     ]
-    if not chain_cert_objects:
-        # Nunca debería pasar (la hoja misma siempre forma parte de su
-        # propia cadena) -- si pasa, no hay cadena resuelta y es mejor
-        # fallar explícito que firmar con un solo Cert (DC25 lo rechaza).
-        raise ValueError(
-            'No se pudo resolver la cadena de certificación (hoja + '
-            'intermedia + raíz) para %s -- _get_certificate_chain() '
-            'devolvió vacío.' % certificate.display_name
-        )
+    if not _cadena_completa(chain_cert_objects, cert_obj):          # p. ej. cargado antes de actualizar Odoo: la cadena nativa trae la hoja sola
+        chain_cert_objects = _cadena_del_p12(certificate, cert_obj)
 
     return private_key, cert_pem, cert_der, cert_obj, chain_cert_objects
 

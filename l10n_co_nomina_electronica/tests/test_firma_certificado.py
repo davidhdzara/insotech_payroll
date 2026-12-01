@@ -4,7 +4,7 @@
 aparte con clave (queda cifrada) no se podía abrir porque la clave no se usaba. Dobles mínimos de ``certificate.certificate`` / ``certificate.key``: solo lo que la función lee."""
 
 import base64
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 
 from cryptography import x509
@@ -46,12 +46,9 @@ class TestCargaDeCertificado(BaseCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.llave = rsa.generate_private_key(public_exponent=65537, key_size=2048, backend=default_backend())
-        nombre = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'prueba')])
-        certificado = (x509.CertificateBuilder().subject_name(nombre).issuer_name(nombre).public_key(cls.llave.public_key()).serial_number(1)
-                       .not_valid_before(datetime(2026, 1, 1)).not_valid_after(datetime(2026, 1, 1) + timedelta(days=3650))
-                       .sign(cls.llave, hashes.SHA256(), default_backend()))
-        cls.pem_certificado = base64.b64encode(certificado.public_bytes(serialization.Encoding.PEM))
+        pki = _pki()
+        cls.llave = pki['hoja'][1]
+        cls.pem_certificado, cls.pem_intermedio, cls.pem_raiz = (base64.b64encode(pki[n][0].public_bytes(serialization.Encoding.PEM)) for n in ('hoja', 'intermedio', 'raiz'))
 
     def _pem_llave(self, clave=None):
         cifrado = serialization.BestAvailableEncryption(clave) if clave else serialization.NoEncryption()
@@ -59,8 +56,11 @@ class TestCargaDeCertificado(BaseCase):
 
     def _certificado(self, pem_llave=None, clave=False, pem_certificado=None, sin_llave=False, cadena=None):
         llave = False if sin_llave else _Registro(pem_key=self._pem_llave() if pem_llave is None else pem_llave, password=clave)
-        return _Registro(display_name=NOMBRE, private_key_id=llave, cadena=cadena,
-                         pem_certificate=self.pem_certificado if pem_certificado is None else pem_certificado)
+        registro = _Registro(display_name=NOMBRE, private_key_id=llave, cadena=cadena, content=False, pkcs12_password=False,
+                             pem_certificate=self.pem_certificado if pem_certificado is None else pem_certificado)
+        if cadena is None:          # la cadena nativa completa: hoja, intermedio y raíz
+            registro.cadena = [registro] + [_Registro(display_name=nombre, pem_certificate=pem) for nombre, pem in (('Intermedio', self.pem_intermedio), ('Raíz', self.pem_raiz))]
+        return registro
 
     def _carga(self, certificado):
         llave, cert_pem, cert_der, _objeto, cadena = xml_signer.load_from_certificate(certificado)
@@ -190,6 +190,44 @@ class TestCadenaDesdeElP12(BaseCase):
 
 
 @tagged('post_install', '-at_install')
+class TestCadenaNativaIncompleta(BaseCase):
+    """Odoo con ``_get_certificate_chain`` que devuelve menos que la cadena completa."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.pki = _pki()
+        cls.hoja, cls.intermedio, cls.raiz = (cls.pki[n][0] for n in ('hoja', 'intermedio', 'raiz'))
+
+    def _certificado(self, contenido, eslabones=()):
+        def eslabon(certificado):
+            return _Registro(display_name=NOMBRE, pem_certificate=base64.b64encode(certificado.public_bytes(serialization.Encoding.PEM)))
+        llave = self.pki['hoja'][1].private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        registro = eslabon(self.hoja)
+        registro.private_key_id = _Registro(pem_key=base64.b64encode(llave), password=False)
+        registro.content, registro.pkcs12_password = contenido, _CLAVE
+        registro.cadena = [registro] + [eslabon(c) for c in eslabones]
+        return registro
+
+    def test_la_cadena_incompleta_o_desordenada_se_completa_desde_el_p12(self):
+        completo = _p12(self.pki, [self.raiz, self.intermedio])
+        for eslabones in ((), (self.intermedio,), (self.raiz,), (self.raiz, self.intermedio)):
+            cadena = xml_signer.load_from_certificate(self._certificado(completo, eslabones))[4]
+            self.assertEqual(cadena, [self.hoja, self.intermedio, self.raiz])
+
+    def test_sin_cadena_completa_en_ninguna_de_las_dos_no_se_firma(self):
+        for contenido in (False, _p12(self.pki, None), _p12(self.pki, [self.intermedio])):
+            for eslabones in ((), (self.intermedio,)):
+                with self.assertRaisesRegex(UserError, 'cadena completa') as caso:
+                    xml_signer.load_from_certificate(self._certificado(contenido, eslabones))
+                self.assertIn(NOMBRE, str(caso.exception))
+
+    def test_la_cadena_nativa_completa_no_necesita_el_archivo(self):
+        cadena = xml_signer.load_from_certificate(self._certificado(False, (self.intermedio, self.raiz)))[4]
+        self.assertEqual(cadena, [self.hoja, self.intermedio, self.raiz])
+
+
+@tagged('post_install', '-at_install')
 class TestCadenaConElRegistroNativo(TransactionCase):
     """Con un ``certificate.certificate`` real cargado desde un .p12 de tres niveles, sin simular ``load_from_certificate``."""
 
@@ -201,7 +239,6 @@ class TestCadenaConElRegistroNativo(TransactionCase):
         self.assertEqual(xml_signer._cadena_del_p12(certificado, hoja), [hoja, intermedio, raiz])
         carga = xml_signer.load_from_certificate(certificado)
         self.assertEqual(carga[3], hoja)
-        if not hasattr(certificado, '_get_certificate_chain'):          # con la cadena nativa manda el módulo ``certificate``, sin cambio
-            self.assertEqual(carga[4], [hoja, intermedio, raiz])
-            firmado = _xml_firmado(carga)
-            self.assertEqual(len(firmado.findall('.//{%s}SigningCertificate/{%s}Cert' % (xml_signer.NS_XADES, xml_signer.NS_XADES))), 3)
+        self.assertEqual(carga[4], [hoja, intermedio, raiz])          # con la cadena nativa o con la del archivo
+        firmado = _xml_firmado(carga)
+        self.assertEqual(len(firmado.findall('.//{%s}SigningCertificate/{%s}Cert' % (xml_signer.NS_XADES, xml_signer.NS_XADES))), 3)
