@@ -95,3 +95,15 @@ class TestCierreMes(TestRetefuenteMes):
         textos = ' '.join(liquidacion._ne_textos_cierre_mes())
         self.assertIn('no cobra los descuentos mensuales', textos)
         self.assertIn('25', textos)
+
+    # ── Q-43: un descuento con la cuenta solo en el crédito ──
+    def test_un_descuento_con_solo_cuenta_de_credito_no_se_confirma(self):
+        pasivo = self.env['account.account'].create({'code': '237996', 'name': 'Salud por pagar Q43', 'account_type': 'liability_current', 'company_ids': [(6, 0, [self.company.id])]})
+        regla = self.general.rule_ids.filtered(lambda r: r.code == 'CO_SALUD_EMP')
+        recibo = self._primera(self._contrato(salario=3000000.0))
+        recibo._ne_validar_cuentas_de_descuentos()          # sin cuentas: nada que exigir
+        regla.with_company(self.company).write({'account_debit': False, 'account_credit': pasivo.id})
+        with self.assertRaisesRegex(UserError, 'solo en «Cuenta de crédito»'):
+            recibo._ne_validar_cuentas_de_descuentos()
+        regla.with_company(self.company).write({'account_debit': pasivo.id, 'account_credit': False})
+        recibo._ne_validar_cuentas_de_descuentos()

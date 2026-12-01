@@ -1781,6 +1781,18 @@ class HrPayslip(models.Model):
                     'Nómina > Configuración > Nómina Colombia > Cuentas Contables. La cuenta depende de la causa del reintegro; en un descuento el asiento la acredita.', recibo=recibo._ne_recibos_con_id(),
                     empleado=recibo.employee_id.name, estructura=recibo.struct_id.name, compania=recibo.company_id.name, reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in malas)))
 
+    def _ne_validar_cuentas_de_descuentos(self):
+        """Q-43: en un descuento (valor negativo) el asiento acredita la cuenta de «Cuenta de débito» y debita la de «Cuenta de crédito». Con solo la de crédito el nativo lo lleva al débito y descuadra, y cuadra en
+        silencio contra la cuenta del diario: no se confirma."""
+        for recibo in self._ne_solo_colombia():
+            lineas = recibo.line_ids.filtered(lambda l: l.salary_rule_id._ne_es_descuento() and not float_is_zero(l.total, precision_digits=2))
+            malas = lineas.salary_rule_id.with_company(recibo.company_id).filtered(lambda r: r.account_credit and not r.account_debit)
+            if malas:
+                raise UserError(_(
+                    'No se puede contabilizar %(recibo)s de %(empleado)s: %(reglas)s son descuentos con la cuenta solo en «Cuenta de crédito» (estructura «%(estructura)s», compañía «%(compania)s»). Póngala en «Cuenta de '
+                    'débito» y deje vacía la de crédito, en Nómina > Configuración > Nómina Colombia > Cuentas Contables: en un descuento el asiento acredita esa cuenta.', recibo=recibo.number or recibo.name,
+                    empleado=recibo.employee_id.name, reglas=', '.join('«%s» (%s)' % (r.name, r.code) for r in malas), estructura=recibo.struct_id.name, compania=recibo.company_id.name))
+
     @api.ondelete(at_uninstall=False)
     def _ne_no_eliminar_lo_reembolsado(self):
         self._ne_exigir_que_ningun_reembolso_lo_anule(van_juntos=self)
@@ -2030,6 +2042,7 @@ class HrPayslip(models.Model):
     def _prepare_slip_lines(self, date, line_ids):
         self._ne_validar_cuenta_neto()
         self._ne_validar_cuentas_reintegro()
+        self._ne_validar_cuentas_de_descuentos()
         precision = self.company_id.currency_id.decimal_places
         resultado = []
         for entrada in super()._prepare_slip_lines(date, line_ids):
@@ -2139,6 +2152,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_cuenta_neto()
         colombia._ne_validar_cuentas_reintegro()
         colombia._ne_validar_cuentas_retencion_aparte()          # Q-127
+        colombia._ne_validar_cuentas_de_descuentos()             # Q-43
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_causa_cesantias()       # Q-78
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_fondo_de_cesantias()       # Q-78
         colombia._ne_validar_cuentas_de_cesantias()          # Q-78
