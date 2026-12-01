@@ -182,7 +182,7 @@ class TestNumeracionDePruebas(DocumentoFixture, TransactionCase):
         self.env['l10n.co.ne.exchange'].create({'company_id': solo_habilitacion.id, 'operation': 'send_test_set', 'endpoint': solo_habilitacion._ne_dian_endpoint('2')})
         self.env['l10n.co.ne.exchange'].create({'company_id': envio_dudoso.id, 'operation': 'send_sync', 'endpoint': _PRODUCCION})
         plantillas = self.env['ir.sequence'].with_context(active_test=False).search([('code', 'like', 'l10n_co_nomina.%'), ('company_id', '=', False)])
-        sin_tocar = plantillas | self._propias(envio_dudoso) | self.company.l10n_co_ne_sequence_id | solo_habilitacion.l10n_co_ne_pre_sequence_id
+        sin_tocar = plantillas | self._propias(envio_dudoso) | self._propias(self.company) | solo_habilitacion.l10n_co_ne_pre_sequence_id
         antes, de_habilitacion = self._foto(sin_tocar), self._foto(self._propias(solo_habilitacion))
         (self._secuencia('hab_electronica') | self._secuencia('hab_ajuste')).unlink()
         self._actualizar()
@@ -190,10 +190,24 @@ class TestNumeracionDePruebas(DocumentoFixture, TransactionCase):
         despues = self._foto(self._propias(solo_habilitacion))
         self.assertEqual({i: f[:2] + (0,) + f[3:] for i, f in de_habilitacion.items()}, despues, 'Sin envíos reales: solo cambia el relleno')
         self.assertEqual(solo_habilitacion.l10n_co_ne_sequence_id.get_next_char(37), 'NE37')
-        self.assertEqual(self._secuencia('ajuste').padding, 0, 'La de ajuste de la compañía con envío de nómina no tiene ningún número de ajuste en producción')
+        self.assertEqual(self._secuencia('ajuste').padding, 10, 'A la compañía que ya envió en producción no se le toca ninguna secuencia (decisión del TL del 30-nov)')
         for codigo, prefijo in (('hab_electronica', 'HNE'), ('hab_ajuste', 'HNA')):
             creada = self._secuencia(codigo)
             self.assertEqual((len(creada), creada.prefix, creada.padding, self._siguiente(creada)), (1, prefijo, 0, 1))
         total = self.env['ir.sequence'].search_count([('code', 'like', 'l10n_co_nomina.%')])
         self._actualizar()
         self.assertEqual(self.env['ir.sequence'].search_count([('code', 'like', 'l10n_co_nomina.%')]), total, 'Repetirla no crea otras')
+
+    def test_a_la_compania_que_ya_envio_en_produccion_no_se_le_toca_nada(self):
+        """Como Guapante: ambiente de producción, un número aceptado y las secuencias avanzadas."""
+        for secuencia in self._propias(self.company):
+            secuencia.write({'padding': 10, 'number_next': 2})
+        self._intento_en_produccion('NE0000000001')
+        self.company.write({'l10n_co_ne_environment': '1', 'l10n_co_ne_certification_process': False})
+        campos = ('l10n_co_ne_environment', 'l10n_co_ne_certification_process', 'l10n_co_ne_payroll_prefix', 'l10n_co_ne_adjust_prefix', 'l10n_co_ne_ultimo_nomina', 'l10n_co_ne_ultimo_ajuste',
+                  'l10n_co_ne_sequence_id', 'l10n_co_ne_pre_sequence_id')
+        propias = self._propias(self.company) | self.company.l10n_co_ne_pre_sequence_id
+        antes = self._foto(propias), [self.company[c] for c in campos]
+        self._actualizar()
+        self.company.invalidate_recordset()
+        self.assertEqual((self._foto(propias), [self.company[c] for c in campos]), antes)

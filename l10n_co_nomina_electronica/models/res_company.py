@@ -521,18 +521,19 @@ class ResCompany(models.Model):
         return bool(self.env['l10n.co.ne.exchange'].sudo().search_count([('company_id', '=', self.id), ('operation', '=', 'send_sync'), ('endpoint', '!=', self._ne_dian_endpoint('2'))]))
 
     def _ne_quitar_relleno_sin_enviar(self):
-        """Q-114 (D2): sin ceros de relleno en las secuencias de producción propias de la compañía (nómina y ajuste) con las que nada salió a la DIAN en producción; donde ya viajó un número (o está anotado en el
-        control manual, estando en producción) no se toca. No cambia «Siguiente número», prefijos ni las plantillas del módulo."""
+        """Q-114 (D2): sin ceros de relleno en las secuencias de producción propias de las compañías (nómina y ajuste) que nunca enviaron nada a la DIAN en producción. A la que ya envió (cualquier número, o anotado en el
+        control manual estando en producción) no se le toca ninguna. No cambia «Siguiente número», prefijos ni las plantillas del módulo."""
         Secuencia = self.env['ir.sequence'].sudo().with_context(active_test=False)
         for compania in self:
             pares = [(compania.l10n_co_ne_sequence_id.sudo(), compania.l10n_co_ne_payroll_prefix, compania.l10n_co_ne_ultimo_nomina)]
             pares += [(secuencia, compania.l10n_co_ne_adjust_prefix, compania.l10n_co_ne_ultimo_ajuste)
                       for secuencia in Secuencia.search([('code', '=', 'l10n_co_nomina.ajuste'), ('company_id', '=', compania.id)])]
-            for secuencia, prefijo, manual in pares:
+            prefijos = [p for secuencia, prefijo, _manual in pares for p in (secuencia.prefix, prefijo) if p]
+            if (compania._ne_en_produccion() and any(manual for _s, _p, manual in pares)) or (prefijos and compania._ne_envio_en_produccion(prefijos)):
+                _logger.info('Q-114: la compania %s ya envio a la DIAN en produccion: sus secuencias no se tocan.', compania.id)
+                continue
+            for secuencia, _prefijo, _manual in pares:
                 if not secuencia or secuencia.company_id != compania or not secuencia.padding:
-                    continue
-                if (compania._ne_en_produccion() and manual) or compania._ne_envio_en_produccion([p for p in (secuencia.prefix, prefijo) if p]):
-                    _logger.info('Q-114: la secuencia %s conserva su relleno: ya salio un numero a la DIAN en produccion.', secuencia.id)
                     continue
                 secuencia.write({'padding': 0})
                 _logger.info('Q-114: la secuencia %s queda sin ceros de relleno: nada ha salido a la DIAN en produccion con ella.', secuencia.id)
