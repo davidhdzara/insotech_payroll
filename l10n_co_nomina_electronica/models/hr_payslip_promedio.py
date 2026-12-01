@@ -16,6 +16,7 @@ from .hr_payslip import _NOVEDAD_AUSENCIA_CALENDARIO_CODES
 
 _CONFIRMADOS = ('done', 'paid')
 _NOVEDAD_VARIABLES_PRIMA = 'CO_VAR_PRIMA_CES'
+_NOVEDAD_VARIABLES_LIQ_PRIMA = 'CO_LIQ_VAR_PRIMA'
 _SIN_PROMEDIO = {'aplica': False, 'inicio': False, 'corte': False, 'recibos': [], 'novedad': None, 'faltan': [], 'dias': 0.0, 'dias_excluidos': 0.0, 'total': 0.0, 'promedio': 0.0}
 
 
@@ -31,14 +32,15 @@ class HrPayslipPromedio(models.Model):
         """Recibo de prima de un contrato que causa prima y promedia lo variable: ni el salario integral (CST art. 132 num. 2) ni el aprendiz (sin cambio)."""
         self.ensure_one()
         prima = self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_prima')
-        if not (self.struct_id == prima and self.contract_id and self.date_from and self.date_to and self._ne_solo_colombia()):
+        if not ((self.struct_id == prima or self._ne_es_liquidacion()) and self.contract_id and self.date_from and self.date_to and self._ne_solo_colombia()):
             return False
         return bool(not self.contract_id.l10n_co_ne_integral_salary and self._ne_regimen_cotizante()['causa_prestaciones'] and not self._ne_es_aprendiz_validado())
 
     def _ne_ventana_prima(self):
         """``(inicio, fin)``: el semestre del recibo, o el ingreso, hasta su «Hasta» sin pasar del semestre (el mismo semestre de ``CO_PRIMA_VALOR``)."""
         self.ensure_one()
-        anio, primero = self.date_from.year, self.date_from.month <= 6
+        referencia = self.date_to if self._ne_es_liquidacion() else self.date_from          # en la liquidación «Desde» es el ingreso
+        anio, primero = referencia.year, referencia.month <= 6
         inicio = date(anio, 1 if primero else 7, 1)
         fin = date(anio, 6, 30) if primero else date(anio, 12, 31)
         return max(self.contract_id.date_start, inicio), min(self.date_to, fin)
@@ -49,7 +51,9 @@ class HrPayslipPromedio(models.Model):
         if not self._ne_aplica_promedio_variable():
             return dict(_SIN_PROMEDIO)
         inicio, fin = self._ne_ventana_prima()
-        return self._ne_promedio_variable(inicio, fin, 'l10n_co_ne_base_prima_cesantias', _NOVEDAD_VARIABLES_PRIMA)
+        # La liquidación promedia dos periodos distintos (cesantías y prima): cada uno con su novedad.
+        novedad = _NOVEDAD_VARIABLES_LIQ_PRIMA if self._ne_es_liquidacion() else _NOVEDAD_VARIABLES_PRIMA
+        return self._ne_promedio_variable(inicio, fin, 'l10n_co_ne_base_prima_cesantias', novedad)
 
     # ── el promedio ─────────────────────────────────────────────────────
     def _ne_dias_comerciales_del_tramo(self, ini, fin):

@@ -46,3 +46,12 @@ class TestLiquidacionDatosExternos(TestRetefuenteMes):
         antes = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 0.0), ('CO_LIQ_CES_SUELDO', 2000000.0)])
         salario = antes._ne_cesantias_datos()['salario']
         self.assertTrue(2000000.0 <= salario < 2200000.0, salario)          # 11 meses sin nómina a 2.000.000 y el mes del retiro fuera de la ponderación
+
+    def test_la_prima_de_la_liquidacion_suma_lo_variable_del_semestre(self):
+        contrato = self._viejo(ingreso=date(2026, 7, 1))
+        for mes in (7, 8):
+            contrato.generate_work_entries(date(2026, mes, 1), date(2026, mes, 31))
+            self._hecho(self._recibo(contrato, date(2026, mes, 1), date(2026, mes, 31), novedades=[('CO_COMISIONES', 600000.0)]))
+        liquidacion = self._liq(contrato, retiro=date(2026, 8, 31))
+        self.assertAlmostEqual(liquidacion._ne_promedio_prima()['promedio'], 600000.0, delta=1.0)
+        self.assertAlmostEqual(self._total(liquidacion, 'CO_LIQ_PRIMA'), 3600000.0 * 60 / 360, delta=2000.0)

@@ -53,6 +53,13 @@
             <field name="country_id" ref="base.co"/>
         </record>
 
+        <!-- Liquidación: lo variable pagado en meses del semestre sin nómina, para la prima. Sin regla. -->
+        <record id="input_co_liq_var_prima" model="hr.payslip.input.type">
+            <field name="name">Variables no registradas del semestre (prima en la liquidación)</field>
+            <field name="code">CO_LIQ_VAR_PRIMA</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
         <record id="input_co_prima_sueldo_ext" model="hr.payslip.input.type">
             <field name="name">Sueldo fijo promedio de los días sin nómina (prima)</field>
             <field name="code">CO_PRIMA_SUELDO_EXT</field>
@@ -308,7 +315,7 @@ result = payslip._ne_neto_redondeado(result_rules, 'PREST')
             <field name="name">Liquidacion de Contrato - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
             <field name="country_id" ref="base.co"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_liq_ces_sueldo')), (4, ref('input_co_liq_vac_ext')), (4, ref('input_co_var_prima_ces')), (4, ref('input_co_int_ces_pag_ext')), (4, ref('input_co_prima_sueldo_ext'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_liq_var_prima')), (4, ref('input_co_liq_ces_sueldo')), (4, ref('input_co_liq_vac_ext')), (4, ref('input_co_var_prima_ces')), (4, ref('input_co_int_ces_pag_ext')), (4, ref('input_co_prima_sueldo_ext'))]"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
         </record>
 
@@ -460,7 +467,7 @@ if _salario &lt;= payslip._rule_parameter('l10n_co_smmlv', payslip.date_to) * pa
     _aux = payslip._rule_parameter('l10n_co_aux_transporte', payslip.date_to)
 
 # Con cambio de sueldo fijo en el semestre, el promedio proporcional por tramos (payslip._ne_prima_fija).
-_base = payslip._ne_prima_base_fija(_salario + _aux)
+_base = payslip._ne_prima_base_fija(_salario + _aux) + payslip._ne_promedio_prima()['promedio']
 _fecha_fin = payslip.date_to
 _year = _fecha_fin.year
 
