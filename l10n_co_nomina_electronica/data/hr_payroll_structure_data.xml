@@ -1844,7 +1844,7 @@ _pct = payslip._rule_parameter('l10n_co_pct_salud_empleador', payslip.date_from)
 # H-F1-09: en la lectiva la empresa paga ademas la parte que en un dependiente descuenta al empleado: 12,5 % completo sobre 1 SMMLV, sin descuento al aprendiz (Ley 2466/2025 art. 21)
 if payslip._ne_regimen_cotizante()['etapa'] == 'lectiva':
     _pct += payslip._rule_parameter('l10n_co_pct_salud_empleado', payslip.date_from)
-result = ibc * _pct / 100
+result = ibc * _pct / 100 + payslip._ne_pendiente_114_1('CO_SALUD_CIA')          # CC-03: el cierre completa el mes
             </field>
             <field name="appears_on_payslip" eval="False"/>
         </record>
@@ -1938,7 +1938,7 @@ result = payslip._ne_regimen_cotizante()['etapa'] != 'lectiva' and not payslip._
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
 ibc = result_rules['CO_IBC_PARAF']['total']  # IBC unico del recibo (H-017b)
-result = ibc * payslip._rule_parameter('l10n_co_pct_sena', payslip.date_from) / 100
+result = ibc * payslip._rule_parameter('l10n_co_pct_sena', payslip.date_from) / 100 + payslip._ne_pendiente_114_1('CO_SENA_CIA')          # CC-03: el cierre completa el mes
             </field>
             <field name="appears_on_payslip" eval="False"/>
         </record>
@@ -1962,7 +1962,7 @@ result = payslip._ne_regimen_cotizante()['etapa'] != 'lectiva' and not payslip._
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
 ibc = result_rules['CO_IBC_PARAF']['total']  # IBC unico del recibo (H-017b)
-result = ibc * payslip._rule_parameter('l10n_co_pct_icbf', payslip.date_from) / 100
+result = ibc * payslip._rule_parameter('l10n_co_pct_icbf', payslip.date_from) / 100 + payslip._ne_pendiente_114_1('CO_ICBF_CIA')          # CC-03: el cierre completa el mes
             </field>
             <field name="appears_on_payslip" eval="False"/>
         </record>

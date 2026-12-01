@@ -50,7 +50,7 @@ class HrPayslipCierreMes(models.Model):
 
     def _ne_mes_codigos_leidos(self):
         """Los códigos cuyas líneas de otros recibos del mes entran en el cálculo (huella)."""
-        return ('CO_IBC_SP', 'CO_IBC_SLN', 'CO_FSP')
+        return ('CO_IBC_SP', 'CO_IBC_SLN', 'CO_FSP', 'CO_IBC_PARAF', 'CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA')
 
     # ── CC-02: fondo de solidaridad pensional (Ley 100/1993 arts. 18, 20 y 27) ──
     def _ne_fsp_pct(self, ibc):
@@ -99,6 +99,31 @@ class HrPayslipCierreMes(models.Model):
         if not previos:
             return None
         return [self._ne_mes_ajusta(), sorted([r.id] + [round(r._ne_mes_suma(r, codigo), 2) for codigo in codigos] for r in previos)]
+
+    # ── CC-03: aportes del empleador cuando el mes no resulta exonerado (E.T. art. 114-1) ──
+    _NE_APORTES_114_1 = {
+        'CO_SALUD_CIA': ('CO_IBC_SP', 'l10n_co_pct_salud_empleador'),
+        'CO_SENA_CIA': ('CO_IBC_PARAF', 'l10n_co_pct_sena'),
+        'CO_ICBF_CIA': ('CO_IBC_PARAF', 'l10n_co_pct_icbf'),
+    }
+
+    def _ne_pendiente_114_1(self, codigo):
+        """Para ``CO_SALUD_CIA``, ``CO_SENA_CIA`` y ``CO_ICBF_CIA`` (solo se calculan si el mes NO está exonerado): lo que debían las otras nóminas confirmadas del mes sin la exoneración menos lo que aportaron. 0 en un
+        recibo que no completa el mes."""
+        self.ensure_one()
+        if not self._ne_mes_ajusta():
+            return 0.0
+        base, parametro = self._NE_APORTES_114_1[codigo]
+        falta = 0.0
+        for recibo in self._ne_mes_previos():
+            lectiva = recibo._ne_regimen_cotizante()['etapa'] == 'lectiva'
+            if lectiva and codigo != 'CO_SALUD_CIA':
+                continue
+            pct = recibo._rule_parameter(parametro, recibo.date_from)
+            if lectiva:
+                pct += recibo._rule_parameter('l10n_co_pct_salud_empleado', recibo.date_from)
+            falta += recibo._ne_mes_suma(recibo, base) * pct / 100.0 - recibo._ne_mes_suma(recibo, codigo)
+        return self.currency_id.round(falta) if abs(falta) >= 1.0 else 0.0
 
     def _ne_textos_cierre_mes(self):
         """Avisos del recibo sobre lo del mes (no bloquean)."""

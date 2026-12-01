@@ -49,3 +49,24 @@ class TestCierreMes(TestRetefuenteMes):
         self.assertAlmostEqual(self._total(segunda, 'CO_FSP'), -100000.0, delta=1.0)
         mensual = self._recibo(self._contrato(salario=30000000.0, periodicidad='monthly'), date(2026, 9, 1), date(2026, 9, 30))
         self.assertAlmostEqual(self._total(mensual, 'CO_FSP'), -420000.0, delta=1.0)
+
+    # ── CC-03: exoneración 114-1 que el mes pierde ──
+    def test_el_variable_que_pasa_el_mes_de_10_smmlv_cobra_los_aportes_de_las_dos_quincenas(self):
+        self.company.l10n_co_ne_exoneration_1607 = True
+        contrato = self._contrato(salario=12000000.0)
+        primera = self._q1(contrato)
+        self.assertEqual([self._total(primera, c) for c in ('CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA')], [0.0, 0.0, 0.0])
+        segunda = self._segunda(contrato, novedades=[('CO_COMISIONES', 8000000.0)])
+        for codigo, valor in (('CO_SALUD_CIA', 1700000.0), ('CO_SENA_CIA', 400000.0), ('CO_ICBF_CIA', 600000.0)):
+            self.assertAlmostEqual(self._total(segunda, codigo), valor, delta=2.0, msg=codigo)
+
+    def test_exonerado_todo_el_mes_no_aporta_y_no_exonerado_no_repite(self):
+        self.company.l10n_co_ne_exoneration_1607 = True
+        bajo = self._contrato(salario=3000000.0)
+        self._q1(bajo)
+        self.assertFalse(self._segunda(bajo).line_ids.filtered(lambda l: l.code in ('CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA') and l.total))
+        alto = self._contrato(salario=30000000.0)
+        primera = self._q1(alto)
+        segunda = self._segunda(alto)
+        for codigo in ('CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA'):
+            self.assertAlmostEqual(self._total(segunda, codigo), self._total(primera, codigo), delta=1.0, msg=codigo)
