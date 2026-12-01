@@ -32,6 +32,7 @@ _logger = logging.getLogger(__name__)
 _MAPA_ESTADO_LEGACY = {
     'draft': ('draft', None),
     'generated': ('ready', None),
+    'demo': ('ready', None),          # Q-44: validado en demo, sin envío
     'sent': ('draft', 'invoice_pending'),
     'uncertain': ('draft', 'invoice_pending'),
     'accepted': ('draft', 'invoice_accepted'),
@@ -103,6 +104,7 @@ class L10nCoNeDocumento(models.Model):
         ('invoice_pending', 'Pendiente'),
         ('invoice_rejected', 'Rechazado'),
         ('invoice_accepted', 'Aceptado'),
+        ('invoice_demo', 'Validado en demo (no enviado)'),
     ], string='Estado DIAN', compute='_compute_state', store=True, copy=False, index=True)
     intento_ids = fields.One2many('l10n.co.ne.documento.intento', 'documento_id', string='Intentos')
     message = fields.Html(string='Motivo', compute='_compute_message', sanitize=False)
@@ -197,13 +199,23 @@ class L10nCoNeDocumento(models.Model):
     def _ultimo_intento(self):
         """Último intento (como el nativo: ``.sorted()[:1]``); el orden es por fecha y luego id."""
         self.ensure_one()
-        return self.intento_ids.sorted(lambda i: (i.datetime or _dt.min, i.id), reverse=True)[:1]
+        intentos = self.intento_ids.sorted(lambda i: (i.datetime or _dt.min, i.id), reverse=True)
+        ultimo = intentos[:1]
+        if ultimo.state == 'invoice_demo':
+            # Q-44: una validación en demo no tapa un envío real del mismo XML (p. ej. uno fallido que pudo haber llegado).
+            return intentos.filtered(lambda i: i.state != 'invoice_demo' and i.identifier == ultimo.identifier)[:1] or ultimo
+        return ultimo
+
+    def _ne_estado_ante_dian(self):
+        """El estado frente a la DIAN: «Validado en demo» no es ninguno (el documento no viajó y se compone, se genera y se envía como uno sin enviar)."""
+        self.ensure_one()
+        return False if self.state == 'invoice_demo' else self.state
 
     @api.depends('intento_ids.state', 'intento_ids.datetime', 'intento_ids.identifier', 'cune')
     def _compute_state(self):
         for doc in self:
             ultimo = doc._ultimo_intento()
-            if not ultimo or (ultimo.state == 'invoice_rejected' and ultimo.identifier != doc.cune):
+            if not ultimo or (ultimo.state in ('invoice_rejected', 'invoice_demo') and ultimo.identifier != doc.cune):
                 # Sin envío, o el rechazo fue de un XML ANTERIOR: el documento se regeneró (CUNE nuevo; el número se conserva si ``_ne_numero_se_conserva``) y el XML vigente todavía no se envió: sin estado
                 # DIAN. El intento rechazado queda en el historial como evidencia.
                 doc.state = False
@@ -233,7 +245,7 @@ class L10nCoNeDocumento(models.Model):
     def _ne_se_compone(self):
         """True si sus recibos todavía pueden cambiar: sin enviar o rechazado (``_ne_rechazado_por_regenerar``), fuera de la cola y sin envío incierto. Lo demás ya viajó o puede estar viajando (D-5)."""
         self.ensure_one()
-        return not self.is_being_sent and not self.incierto and (not self.state or self._ne_rechazado_por_regenerar())
+        return not self.is_being_sent and not self.incierto and (not self._ne_estado_ante_dian() or self._ne_rechazado_por_regenerar())
 
     @api.depends('intento_ids.message', 'intento_ids.datetime')
     def _compute_message(self):
@@ -742,7 +754,7 @@ class L10nCoNeDocumento(models.Model):
         recibos = recibos.filtered(lambda slip: not (
             slip.l10n_co_ne_documento_id and slip.l10n_co_ne_documento_id != self and slip.l10n_co_ne_documento_id.segmento != self.segmento
             and (slip.l10n_co_ne_documento_id.is_being_sent
-                 or (slip.l10n_co_ne_documento_id.state and not slip.l10n_co_ne_documento_id._ne_rechazado_por_regenerar()))))
+                 or (slip.l10n_co_ne_documento_id._ne_estado_ante_dian() and not slip.l10n_co_ne_documento_id._ne_rechazado_por_regenerar()))))
         return recibos - self._ne_retenidos_por_otra_cadena(recibos)
 
     def _ne_composicion_de_hoy(self):
@@ -825,7 +837,7 @@ class L10nCoNeDocumento(models.Model):
         self.version_id = contratos[-1:] or False
         if self.etapa == 'ready':
             self.etapa = 'draft'   # cambió la composición: se revalida
-        if (sueltos or nuevos) and not self.state and self.xml_attachment_id:
+        if (sueltos or nuevos) and not self._ne_estado_ante_dian() and self.xml_attachment_id:
             # El XML generado ya no corresponde a los recibos: se descarta para que NADA inconsistente se encole ni se
             # transmita (hay que volver a generarlo). El consecutivo no usado se conserva y se reutiliza (doc 53 §28.7).
             self.write({'xml_attachment_id': False, 'cune': False})
@@ -1041,7 +1053,7 @@ class L10nCoNeDocumento(models.Model):
                     alerta('recibo_otro_mes_%s' % slip.id, 'warning', mensaje)
         # Recibo pagado en el mes que no está en ningún documento y el original ya se transmitió (D-5): pide una nota.
         por_regenerar = self._ne_rechazado_por_regenerar()
-        if self.state and not por_regenerar and not self.is_adjustment and not self.legacy and not self.eliminado:
+        if self._ne_estado_ante_dian() and not por_regenerar and not self.is_adjustment and not self.legacy and not self.eliminado:
             tardios = self._ne_por_adoptar(self._ne_recibos_del_segmento())
             if tardios:
                 alerta('recibo_tardio', 'warning', _(
@@ -1074,7 +1086,7 @@ class L10nCoNeDocumento(models.Model):
                 'El mes del documento no ha terminado y el empleado no tiene liquidación final pagada en él.'),
                 confirmable=True)
         # Plazo de transmisión (D10): solo alerta, no bloquea.
-        if self.fecha_limite and hoy > self.fecha_limite and (self.state in (False, 'invoice_sending_failed') or por_regenerar):
+        if self.fecha_limite and hoy > self.fecha_limite and (self._ne_estado_ante_dian() in (False, 'invoice_sending_failed') or por_regenerar):
             alerta('plazo_vencido', 'warning', _(
                 'El plazo de transmisión venció el %(fecha)s (10 días hábiles del mes siguiente%(base)s). Se puede '
                 'transmitir igual: es una advertencia, no un bloqueo.', fecha=self.fecha_limite,
@@ -1086,7 +1098,7 @@ class L10nCoNeDocumento(models.Model):
         alertas += self._ne_validar_xml()
         self.alertas = alertas
         bloqueos = [a for a in alertas if a['level'] == 'danger']
-        if not self.state or por_regenerar:
+        if not self._ne_estado_ante_dian() or por_regenerar:
             self.etapa = 'draft' if bloqueos else 'ready'
 
     def _ne_alerta_cesantias(self):
@@ -1138,7 +1150,7 @@ class L10nCoNeDocumento(models.Model):
             if not anterior:
                 alertas.append(('segmento_sin_anterior', 'danger', _(
                     'El documento del segmento %(n)s no tiene el documento del segmento anterior: vuelva a preparar el mes del empleado %(empleado)s.', n=self.segmento, empleado=self.employee_id.name)))
-            elif anterior.state != 'invoice_accepted' and (not self.state or self._ne_rechazado_por_regenerar()):
+            elif anterior.state != 'invoice_accepted' and (not self._ne_estado_ante_dian() or self._ne_rechazado_por_regenerar()):
                 alertas.append(('segmento_espera', 'warning', _(
                     'Este documento queda pendiente hasta que "%(anterior)s" sea aceptado por la DIAN (la DIAN rechaza una «Novedad» sin el documento anterior recibido: NIE199a y NIE204a). Si se encola, '
                     'sale solo cuando el anterior esté aceptado.', anterior=anterior.display_name)))
@@ -1147,7 +1159,7 @@ class L10nCoNeDocumento(models.Model):
         segmento = self._ne_recibos_del_segmento()
         propios = self._ne_cadena().payslip_ids & mes if not self.is_adjustment else self.payslip_ids & mes
         ajenos = propios - segmento
-        if ajenos and (self.is_being_sent or (self.state and not self._ne_rechazado_por_regenerar())):
+        if ajenos and (self.is_being_sent or (self._ne_estado_ante_dian() and not self._ne_rechazado_por_regenerar())):
             alertas.append(('segmento_no_coincide', 'warning', _(
                 'Estos recibos del documento ya no pertenecen a su segmento del mes (cambió el tipo de trabajador de un recibo): %(recibos)s. Un documento ya transmitido no se rehace ni se renumera: corríjalo con una nota de ajuste.',
                 recibos=', '.join(ajenos.mapped('display_name')))))
@@ -1330,7 +1342,7 @@ class L10nCoNeDocumento(models.Model):
     def _ne_texto_nota_sin_pago(self):
         """Q-36 (decisión del TL): en una nota «Reemplazar» que todavía se puede generar, el motivo de cada recibo de la cadena sin fecha de pago (con cualquiera de las dos fuentes) y cómo sale de la nota el que no se pagará; vacío si no hay ninguno."""
         self.ensure_one()
-        if not (self.is_adjustment and not self._ne_es_nota_eliminar() and self.state in (False, 'invoice_rejected') and self.company_id.l10n_co_ne_fuente_fecha_pago):
+        if not (self.is_adjustment and not self._ne_es_nota_eliminar() and self._ne_estado_ante_dian() in (False, 'invoice_rejected') and self.company_id.l10n_co_ne_fuente_fecha_pago):
             return ''
         motivos = []
         for recibo in self.sudo()._ne_recibos_para_xml().sorted('date_to'):      # solo lectura (las fechas pueden salir de asientos que quien opera la nómina no ve)
@@ -1381,7 +1393,7 @@ class L10nCoNeDocumento(models.Model):
                                        fechas=', '.join(sorted(en_el_xml - vigentes)), recibos=', '.join(recibos.mapped('display_name'))))
         # Q-96: un XML que nunca viajó solo sale (y solo se genera) si lleva lo que hoy se compondría; los totales, con la misma función que lo arma.
         hoy = None
-        if not problemas and not self.incierto and (not self.state or self._ne_rechazado_por_regenerar()):
+        if not problemas and not self.incierto and (not self._ne_estado_ante_dian() or self._ne_rechazado_por_regenerar()):
             hoy = self.sudo()._ne_composicion_de_hoy()          # solo lectura, como la comprobación de los pagos de arriba: sin exigir permiso contable
         if hoy is not None and hoy != self.payslip_ids:
             problemas.append(_('Hoy el documento llevaría otros recibos (%s).', self._ne_texto_de_la_diferencia(hoy)))
@@ -1429,12 +1441,12 @@ class L10nCoNeDocumento(models.Model):
         for recibo in recibos.sudo():
             propio = recibo.l10n_co_ne_documento_id
             for doc in propio._ne_cadena():
-                if doc.legacy or doc.eliminado or doc._ne_es_nota_eliminar() or doc.state not in (False, 'invoice_sending_failed') or propio not in doc._ne_con_sus_padres():
+                if doc.legacy or doc.eliminado or doc._ne_es_nota_eliminar() or doc._ne_estado_ante_dian() not in (False, 'invoice_sending_failed') or propio not in doc._ne_con_sus_padres():
                     continue
                 if (doc.sending_data or {}).get('en_curso'):
                     raise UserError(_('No se puede cambiar el pago del recibo "%(recibo)s": el documento "%(doc)s" que lo lleva se está enviando a la DIAN en este momento. Espere el resultado e inténtelo otra vez.',
                                       recibo=recibo.display_name, doc=doc.display_name))
-                if doc.state or doc.incierto:
+                if doc._ne_estado_ante_dian() or doc.incierto:
                     if doc.is_being_sent:
                         # Se escribe la fila: si la cola está enviando a la vez, la base detecta el cruce en lugar de que el envío no se entere.
                         doc.sending_data = dict(doc.sending_data, pago_perdido=fields.Datetime.to_string(fields.Datetime.now()))
@@ -1712,10 +1724,15 @@ class L10nCoNeDocumento(models.Model):
         self.ensure_one()
         return self.company_id._ne_tomar_consecutivo(self.is_adjustment)
 
+    def _ne_intentos_reales(self):
+        """Los intentos que sí fueron un envío a la DIAN (sin las validaciones en demo)."""
+        self.ensure_one()
+        return self.intento_ids.filtered(lambda i: i.state != 'invoice_demo')
+
     def _ne_envios_sin_rechazo(self):
         """El último envío de cada CUNE que NO terminó rechazado (pendiente, fallido o aceptado): con alguno no se genera otro XML. Un envío fallido seguido del rechazo del MISMO CUNE ya tiene veredicto."""
         self.ensure_one()
-        ultimos = {intento.identifier: intento for intento in self.intento_ids.sorted(lambda i: (i.datetime or _dt.min, i.id))}
+        ultimos = {intento.identifier: intento for intento in self._ne_intentos_reales().sorted(lambda i: (i.datetime or _dt.min, i.id))}
         return [intento for intento in ultimos.values() if intento.state != 'invoice_rejected']
 
     def _ne_numero_se_conserva(self, prefijo):
@@ -1726,7 +1743,7 @@ class L10nCoNeDocumento(models.Model):
         self.ensure_one()
         if not self.consecutive or not self.consecutive.startswith(prefijo):
             return False
-        envios = self.intento_ids.filtered(lambda i: i.numero == self.consecutive)
+        envios = self._ne_intentos_reales().filtered(lambda i: i.numero == self.consecutive)
         if not envios:
             return True
         ultimos = {intento.identifier: intento for intento in envios.sorted(lambda i: (i.datetime or _dt.min, i.id))}
@@ -1742,7 +1759,7 @@ class L10nCoNeDocumento(models.Model):
         self.ensure_one()
         # Se genera si nunca se envió, o si cada XML enviado terminó rechazado: se corrige y se regenera en el MISMO documento, con CUNE nuevo (el número, según ``_ne_numero_se_conserva``). Aceptado,
         # pendiente, incierto, eliminado o con un fallo de envío sin veredicto (se reintenta con el mismo XML) no se regeneran.
-        if self.incierto or self.eliminado or not (self.state in (False, 'invoice_rejected') and not self._ne_envios_sin_rechazo()):
+        if self.incierto or self.eliminado or not (self._ne_estado_ante_dian() in (False, 'invoice_rejected') and not self._ne_envios_sin_rechazo()):
             raise UserError(_(
                 'El XML solo se genera para un documento en estado "Borrador", "Listo" o "Rechazado" que no se '
                 'haya enviado con éxito (hoy: %s).',
@@ -1760,7 +1777,7 @@ class L10nCoNeDocumento(models.Model):
         datos = self._collect_documento_data()
         xml_bytes = self._ne_construir_xml(datos)
         cune = self._ne_calcular_cune(datos)
-        if cune in self.intento_ids.mapped('identifier'):      # los envíos se distinguen SOLO por el CUNE (el número puede repetirse)
+        if cune in self._ne_intentos_reales().mapped('identifier'):      # los envíos se distinguen SOLO por el CUNE (el número puede repetirse)
             raise UserError(_('El XML nuevo del documento "%s" tendría el mismo CUNE que uno ya enviado: genérelo otra vez en unos segundos.', self.display_name))
         xml_bytes = ne_xml_utils.insertar_cune_y_qr(xml_bytes, cune, company._ne_dian_qr_host())
         llave, cert_pem, cert_der, cert_obj, cadena = xml_signer.load_from_certificate(company._get_ne_certificate())
@@ -1917,7 +1934,7 @@ class L10nCoNeDocumento(models.Model):
         ya_procesado = False
         if company.l10n_co_ne_demo_mode:
             # Modo Demo: validación local, sin transmitir (mismo criterio que el ciclo por recibo).
-            estado, zip_key = 'invoice_accepted', ''
+            estado, zip_key = 'invoice_demo', ''          # Q-44: nunca «Aceptado» sin la DIAN
             message_json = {
                 'is_valid': True, 'status_code': '00', 'detail': '', 'errors': [], 'transport': False, 'fault': [],
                 'status': _('Validado localmente en Modo Demo (sin transmisión real a la DIAN).')}
@@ -2309,7 +2326,7 @@ class L10nCoNeDocumento(models.Model):
                                                     'podrá enviarse otra vez con el mismo XML.'), message_type='comment', subtype_xmlid='mail.mt_note')
                             contar('incierto')
                     else:
-                        contar({'invoice_accepted': 'aceptado', 'invoice_rejected': 'rechazado'}.get(
+                        contar({'invoice_accepted': 'aceptado', 'invoice_rejected': 'rechazado', 'invoice_demo': 'validado en demo'}.get(
                             intento.state, 'pendiente'))
                 self._ne_commit()
         # Avisos al autor y limpieza de los errores locales ya notificados.
@@ -2336,7 +2353,7 @@ class L10nCoNeDocumento(models.Model):
         if self.eliminado:
             raise UserError(_('El documento "%s" ya fue eliminado por una nota de ajuste.', self.display_name))
         intento = self._ultimo_intento()
-        if not intento:
+        if not intento or intento.state == 'invoice_demo':
             raise UserError(_('El documento "%s" no se ha enviado a la DIAN: no hay nada que consultar.',
                               self.display_name))
         if intento.state in ('invoice_accepted', 'invoice_rejected'):
@@ -2539,7 +2556,7 @@ class L10nCoNeDocumento(models.Model):
     def _ne_numero_viajo_con_otro_cune(self, intento):
         """True si el número de ``intento`` viajó en este documento con otro CUNE (un número vuelto a usar)."""
         self.ensure_one()
-        return any(i.numero == intento.numero and i.identifier != intento.identifier for i in self.intento_ids)
+        return any(i.numero == intento.numero and i.identifier != intento.identifier for i in self._ne_intentos_reales())
 
     def _ne_liberar_no_conocido(self, ultimo, respuesta, exchange):
         """H-DIAN-03: la DIAN contestó que no conoce el CUNE de un documento incierto: queda «Envío fallido» con su MISMO XML, consecutivo y CUNE, y puede enviarse otra vez."""

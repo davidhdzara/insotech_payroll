@@ -177,7 +177,7 @@ class HrPayslipSend(models.TransientModel):
             nombre = payslip._ne_referencia()
             # 1. Ciclo DIAN por recibo: SOLO compañías en habilitación (producción va por documento). Un recibo que va en un documento mensual se transmite desde él.
             if self.checkbox_send_dian and payslip in habilitacion \
-                    and payslip.l10n_co_ne_state in ('draft', 'generated', 'rejected'):
+                    and payslip.l10n_co_ne_state in ('draft', 'generated', 'rejected', 'demo'):
                 doc = payslip.l10n_co_ne_documento_id
                 if doc and not doc.legacy:
                     avisos.append(_('%(recibo)s: se transmite desde el documento mensual "%(doc)s".',

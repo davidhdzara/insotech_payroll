@@ -28,6 +28,7 @@ class L10nCoNeDocumentoIntento(models.Model):
         ('invoice_pending', 'Pendiente'),
         ('invoice_rejected', 'Rechazado'),
         ('invoice_accepted', 'Aceptado'),
+        ('invoice_demo', 'Validado en demo (no enviado)'),
     ], string='Estado DIAN', required=True, copy=False,
         help='Estado de ESTE envío; se actualiza al consultar. Mismas claves que el estado nativo de la factura electrónica.')
     identifier = fields.Char(string='CUNE', copy=False, index=True)

@@ -124,6 +124,7 @@ class TestDocumentoReintentoSeguro(DocumentoFixture, TransactionCase):
         self.doc._ne_enviar_uno()
         self.consulta_cune.assert_not_called()
         self.soap.assert_not_called()
+        self.assertEqual(self.doc.state, 'invoice_sending_failed', 'Q-44: el demo no tapa un envío real que pudo haber llegado')
 
     # ── (b) la regla 90 de un envío ──────────────────────────────────
     def test_regla_90_con_consulta_aceptada_queda_aceptado_y_nunca_rechazado(self):
