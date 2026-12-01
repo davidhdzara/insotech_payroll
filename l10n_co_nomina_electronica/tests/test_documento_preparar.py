@@ -149,6 +149,36 @@ class TestDocumentoPreparar(TransactionCase):
         self.assertTrue(alerta['confirmable'])
         self.assertEqual(doc.etapa, 'ready')   # una advertencia no bloquea
 
+    # ── Q-70: quincena nunca creada ──
+    def test_una_quincena_nunca_creada_se_avisa_con_sus_dias_y_se_confirma(self):
+        a1 = self._recibo(self.emp_a, self.contract_a, date(2026, 3, 1), date(2026, 3, 15), date(2026, 3, 15))
+        doc = self._preparar(a1)['documentos']
+        alerta = next(a for a in doc.alertas if a['key'] == 'dias_sin_nomina')
+        self.assertTrue(alerta['confirmable'])
+        self.assertEqual(alerta['confirma'], 'mes_incompleto')
+        for texto in ('Empleado A', '16 a 30', self.contract_a.name):          # el 31 no cuenta
+            self.assertIn(texto, alerta['message'])
+
+    def test_con_el_mes_cubierto_o_pagado_despues_no_falta_ningun_dia(self):
+        a1, a2, _b1 = self._marzo()
+        doc = self._preparar(a1 | a2)['documentos']
+        self.assertNotIn('dias_sin_nomina', self._claves(doc))
+        self.assertNotIn('dias_en_otro_mes', self._claves(doc))
+        a2.paid_date = date(2026, 4, 5)
+        doc = self._preparar(a1)['documentos']
+        self.assertNotIn('dias_sin_nomina', self._claves(doc))
+        self.assertIn('dias_en_otro_mes', self._claves(doc))
+
+    def test_el_ingreso_a_mitad_de_mes_y_el_borrador(self):
+        self.contract_b.date_start = date(2026, 3, 16)
+        b2 = self._recibo(self.emp_b, self.contract_b, date(2026, 3, 16), date(2026, 3, 31), date(2026, 3, 31))
+        doc = self._preparar(b2)['documentos']
+        self.assertNotIn('dias_sin_nomina', self._claves(doc))
+        a1, a2, _b1 = self._marzo()
+        a2.write({'state': 'draft', 'paid_date': False})
+        faltan, _otros = self.env['l10n.co.ne.documento']._ne_dias_sin_nomina(self.company, self.emp_a, date(2026, 3, 1))
+        self.assertEqual([(c, [d.day for d in dias]) for c, dias in faltan], [(self.contract_a, list(range(16, 31)))])
+
     def test_un_recibo_pagado_en_otro_mes_no_dispara_faltan_recibos(self):
         # H-F3-1 (doc 58 §12): periodo de marzo pagado en abril (pagos los 5 y 20, mensual pagado el mes siguiente...):
         # pertenece al documento de abril y no "falta" en el de marzo.

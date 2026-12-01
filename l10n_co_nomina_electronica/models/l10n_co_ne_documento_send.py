@@ -126,6 +126,18 @@ class L10nCoNeDocumentoSend(models.AbstractModel):
                 alerta('faltan_recibos', 'warning', _(
                     'Hay recibos del mes sin pagar o sin fecha de pago: %s.', ', '.join(faltan.mapped('display_name'))),
                     confirmable=True, confirma='mes_incompleto')
+            # Q-70: una quincena que nunca se creó no aparece en ninguna lista de recibos: se mira qué días del contrato no tienen nómina confirmada (solo con el mes terminado).
+            if hoy > fin:
+                Doc = self.env['l10n.co.ne.documento']
+                sin_nomina, otro_mes = Doc._ne_dias_sin_nomina(company, grupo['employee'], periodo)
+                if sin_nomina:
+                    alerta('dias_sin_nomina', 'warning', ' '.join(_(
+                        'A %(empleado)s le falta la nómina de los días %(dias)s de %(mes)s: el contrato «%(contrato)s» estaba vigente y ningún recibo confirmado los cubre, así que no se reportan. Calcule y confirme ese recibo o '
+                        'confirme el mes incompleto.', empleado=grupo['employee'].name, dias=Doc._ne_texto_dias(dias), mes=periodo.strftime('%Y-%m'), contrato=contrato.name)
+                        for contrato, dias in sin_nomina), confirmable=True, confirma='mes_incompleto')
+                if otro_mes:
+                    alerta('dias_en_otro_mes', 'info', _(
+                        'Hay días de %(mes)s pagados en otro mes, que van en el documento de ese mes: %(recibos)s.', mes=periodo.strftime('%Y-%m'), recibos=', '.join(otro_mes.mapped('display_name'))))
             # Q-111: lo pagado en el mes que retiene un documento de otro mes no entra: se dice y se confirma.
             Documento = self.env['l10n.co.ne.documento']
             en_otro = []

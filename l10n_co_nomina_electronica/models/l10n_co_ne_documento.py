@@ -578,6 +578,42 @@ class L10nCoNeDocumento(models.Model):
         return faltan.filtered(lambda s: not self._ne_motivo_no_entra(s) and not self._ne_tiene_fecha_pago(s))
 
     @api.model
+    def _ne_dias_sin_nomina(self, company, employee, period):
+        """Q-70: ``(faltan, otros)`` del mes ``period``. ``faltan``: ``[(contrato, [días])]`` en que el contrato estaba vigente y ninguna nómina general ni liquidación confirmada (sin las reembolsadas) del empleado los
+        cubre; el día 31 no cuenta (mes comercial de 30 días). ``otros``: las que cubren días del mes y se pagaron en otro mes (van en el documento de ese mes)."""
+        fin = (period.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        estructuras = [self.env.ref('l10n_co_nomina_electronica.%s' % nombre).id for nombre in ('hr_payroll_structure_co_nomina', 'hr_payroll_structure_co_liquidacion')]
+        recibos = self.env['hr.payslip'].sudo().search([
+            ('company_id', '=', company.id), ('employee_id', '=', employee.id), ('struct_id', 'in', estructuras), ('state', 'in', ('done', 'paid')),
+            ('credit_note', '=', False), ('l10n_co_ne_is_adjustment', '=', False), ('date_from', '<=', fin), ('date_to', '>=', period)])
+        recibos = recibos.filtered(lambda r: not r._ne_rete_reembolsado(self.env['hr.payslip']))
+        faltan = []
+        contratos = self.env['hr.contract'].sudo().search([
+            ('company_id', '=', company.id), ('employee_id', '=', employee.id), ('state', 'in', ('open', 'close')), ('date_start', '<=', fin),
+            '|', ('date_end', '=', False), ('date_end', '>=', period)], order='date_start, id')
+        for contrato in contratos:
+            dia, hasta, sin = max(period, contrato.date_start), min(fin, contrato.date_end or fin), []
+            while dia <= hasta:
+                if dia.day <= 30 and not any(r.date_from <= dia <= r.date_to for r in recibos):
+                    sin.append(dia)
+                dia += timedelta(days=1)
+            if sin:
+                faltan.append((contrato, sin))
+        otros = recibos.filtered(lambda r: r._ne_fecha_pago_o_falso() and not period <= r._ne_fecha_pago_o_falso() <= fin)
+        return faltan, otros
+
+    @staticmethod
+    def _ne_texto_dias(dias):
+        """«1 a 15, 20»: los días de un mes agrupados en tramos seguidos."""
+        tramos = []
+        for dia in dias:
+            if tramos and dia.day == tramos[-1][1] + 1:
+                tramos[-1][1] = dia.day
+            else:
+                tramos.append([dia.day, dia.day])
+        return ', '.join(str(a) if a == b else '%s a %s' % (a, b) for a, b in tramos)
+
+    @api.model
     def _ne_tiene_fecha_pago(self, slip):
         """True si el recibo está hecho o pagado y su fecha de pago se puede resolver (``_ne_fechas_pago``); sin fecha, o
         sin la fuente de la fecha configurada, es False (se trata como "sin fecha de pago")."""
