@@ -223,3 +223,4 @@ from . import test_cesantias_anuales
 from . import test_asiento_conservado
 from . import test_ausencia_aplazada
 from . import test_cesantias_pendientes
+from . import test_entradas_de_ausencia

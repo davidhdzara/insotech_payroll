@@ -53,5 +53,6 @@ from . import hr_payslip_promedio        # CC-12: promedio del salario variable 
 from . import hr_payslip_cesantias       # Q-78: cesantías anuales
 from . import hr_payslip_cesantias_pendientes   # Q-134: retiro con cesantías sin consignar
 from . import hr_payslip_correo          # Q-72: correo automático de la colilla
+from . import hr_payslip_entradas_ausencia # una ausencia incompleta en las entradas de trabajo detiene el recibo
 from . import mail_mail                  # Q-72: el comprobante una sola vez
 from . import l10n_co_ne_consecutivo      # .304: después de l10n_co_ne_exchange y de l10n_co_ne_documento (la vista SQL lee sus tablas)
