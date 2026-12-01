@@ -370,7 +370,8 @@ class L10nCoRetefuenteUvt(models.Model):
         #     ejemplo/demo), se omite el techo anual.
         if payslip is not None:
             techo_anual = _p('l10n_co_max_vol_pension_afc_anual_uvt') * uvt
-            _corte = fecha_mes.replace(day=1) if fecha_mes else payslip.date_from
+            # Q-24: un recibo que cruza de año acumula sobre el año de su «Hasta»
+            _corte = fecha_mes.replace(day=1) if fecha_mes else (payslip.date_from if payslip.date_from.year == payslip.date_to.year else payslip.date_to.replace(month=1, day=1))
             _year_start = _corte.replace(month=1, day=1)
             _dia_anterior = _corte - timedelta(days=1)
             if _dia_anterior >= _year_start:
@@ -470,7 +471,7 @@ class L10nCoRetefuenteUvt(models.Model):
             # no se ha calculado el semestre todavia.
             pct = self.percentage_procedure2
             if contract:
-                _ref = fecha_mes or (payslip.date_from if payslip else fields.Date.context_today(self))
+                _ref = fecha_mes or (payslip.date_to if payslip else fields.Date.context_today(self))          # Q-24: el semestre del mes en que se retiene
                 semester_start = _ref.replace(month=1, day=1) if _ref.month <= 6 else _ref.replace(month=7, day=1)
                 proc2 = self.env['l10n.co.retefuente.procedure2'].search([
                     ('contract_id', '=', contract.id),

@@ -3315,13 +3315,14 @@ class HrPayslip(models.Model):
                 - self._ne_dia_comercial(fecha_ini, dias_mes) + 1)
 
     def _ne_retefuente_config(self):
-        """Configuracion de retencion en la fuente (l10n.co.retefuente.uvt) del anio de la
-        nomina (anio de _ne_fecha_parametros: la fecha de retiro en la liquidacion). Primero la de
+        """Configuracion de retencion en la fuente (l10n.co.retefuente.uvt) del anio del
+        «Hasta» de la nomina, el del mes en que se retiene (Q-24; en la liquidacion, la fecha de
+        retiro). Primero la de
         la compania del recibo; si no hay, la del anio sin compania propia (mismo criterio de
         siempre). Sin configuracion: UserError que nombra anio y compania -- antes las reglas
         de retencion se omitian en silencio y la nomina salia sin retencion (.167)."""
         self.ensure_one()
-        anio = str(self._ne_fecha_parametros().year)
+        anio = str(self.date_to.year)
         config = self.env['l10n.co.retefuente.uvt']._ne_config_del_anio(anio, self.company_id)
         if not config:
             raise UserError(_(

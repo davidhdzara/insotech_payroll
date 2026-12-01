@@ -306,6 +306,18 @@ class TestRetefuenteMes(TransactionCase):
         with self.assertRaisesRegex(ValidationError, '1 de enero o el 1 de julio'):
             Semestres.create({'contract_id': contrato.id, 'semester_start': date(2027, 3, 1), 'fixed_percentage': 3.5})
 
+    def test_el_recibo_que_cruza_de_anio_o_de_semestre_retiene_con_el_hasta(self):
+        """Q-24: configuración y porcentaje del semestre del «Hasta», el mes en que se retiene."""
+        contrato = self._contrato(periodicidad='weekly', l10n_co_ne_retention_procedure='2')
+        cruza_anio = self.env['hr.payslip'].new({'employee_id': contrato.employee_id.id, 'contract_id': contrato.id, 'company_id': self.company.id,
+                                                 'struct_id': self.general.id, 'date_from': date(2025, 12, 29), 'date_to': date(2026, 1, 4)})
+        self.assertEqual(cruza_anio._ne_retefuente_config().year, '2026')
+        Semestres = self.env['l10n.co.retefuente.procedure2']
+        Semestres.create({'contract_id': contrato.id, 'semester_start': date(2026, 7, 1), 'fixed_percentage': 10.0})
+        contrato.generate_work_entries(date(2026, 6, 29), date(2026, 7, 5))
+        recibo = self._recibo(contrato, date(2026, 6, 29), date(2026, 7, 5))          # sin porcentaje del primer semestre: usa el del «Hasta»
+        self.assertAlmostEqual(-self._total(recibo, 'CO_RETEFUENTE'), self._oraculo(recibo, self._total(recibo, 'CO_RETEFUENTE_BASE_GROSS'), self._total(recibo, 'CO_RETEFUENTE_BASE_IBC'), **self._aportes(recibo)), delta=1.0)
+
     def test_la_prima_en_procedimiento_2_usa_el_porcentaje_del_contrato(self):
         contrato = self._contrato(salario=20000000.0, l10n_co_ne_retention_procedure='2')
         self.env['l10n.co.retefuente.procedure2'].create({
