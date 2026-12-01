@@ -11,6 +11,7 @@ from odoo.exceptions import UserError
 from odoo.tests.common import tagged
 
 from . import test_retefuente_mes
+from .common_version import crear_empleado_con_contrato
 
 INICIO, FIN = date(2026, 9, 1), date(2026, 9, 30)
 DESDE, HASTA, FALTA = date(2026, 9, 14), date(2026, 9, 18), date(2026, 9, 16)
@@ -31,6 +32,19 @@ class TestEntradasDeAusencia(test_retefuente_mes.MontajeRetencionMes):
         ausencia.action_approve(check_state=False)
         self.assertEqual(ausencia.state, 'validate')
         return self._recibo(contrato, INICIO, FIN), ausencia
+
+    def _sin_entradas_generadas(self):
+        """Contrato con vacaciones aprobadas y sin ninguna entrada de trabajo del mes: el nativo las genera al calcular."""
+        _empleado, contrato = crear_empleado_con_contrato(
+            self.env, self.company, 1800000.0, test_retefuente_mes.INGRESO, self.general.type_id, nombre='Empleado Sin Entradas', schedule_pay='monthly')
+        ausencia = self.env['hr.leave'].create({
+            'employee_id': contrato.employee_id.id, 'holiday_status_id': self.env.ref('l10n_co_nomina_electronica.hr_leave_type_co_vac').id,
+            'request_date_from': DESDE, 'request_date_to': HASTA})
+        ausencia.action_approve(check_state=False)
+        self.assertEqual(ausencia.state, 'validate')
+        self.assertFalse(self.env['hr.work.entry'].search_count([('employee_id', '=', contrato.employee_id.id), ('date', '>=', INICIO), ('date', '<=', FIN)]),
+                         'Premisa: sin entradas generadas')
+        return contrato, ausencia
 
     def _entrada(self, ausencia, dia=FALTA):
         entrada = self.env['hr.work.entry'].search([('leave_id', '=', ausencia.id), ('date', '=', dia), ('state', 'in', ('draft', 'validated'))])
@@ -102,3 +116,23 @@ class TestEntradasDeAusencia(test_retefuente_mes.MontajeRetencionMes):
         with patch.object(type(recibo), 'action_refresh_from_work_entries', lambda recibos: recibos.compute_sheet()):
             ausencia._recompute_payslips()
         self._se_detiene(recibo.compute_sheet, recibo, ausencia)
+
+    def test_un_recibo_recien_creado_sin_entradas_generadas_calcula(self):
+        """Las entradas se generan dentro del cálculo: revisar antes detenía un recibo correcto."""
+        contrato, ausencia = self._sin_entradas_generadas()
+        recibo = self._recibo(contrato, INICIO, FIN, calculado=False)
+        recibo.compute_sheet()
+        self.assertTrue(recibo.line_ids)
+        self.assertTrue(self._entrada(ausencia))
+        self.assertFalse(recibo._ne_ausencias_sin_entradas())
+
+    def test_el_lote_crea_y_calcula_en_la_misma_operacion(self):
+        contrato, ausencia = self._sin_entradas_generadas()
+        lote = self.env['hr.payslip.run'].create({
+            'name': 'Lote Entradas', 'date_start': INICIO, 'date_end': FIN, 'company_id': self.company.id, 'structure_id': self.general.id})
+        lote.generate_payslips(employee_ids=contrato.employee_id.ids)
+        recibo = lote.slip_ids
+        self.assertEqual((len(recibo), recibo.version_id), (1, contrato))
+        self.assertTrue(recibo.line_ids)
+        self.assertTrue(self._entrada(ausencia))
+        self.assertFalse(recibo._ne_ausencias_sin_entradas())

@@ -1214,8 +1214,6 @@ class HrPayslip(models.Model):
         res = True
         con_huella._ne_validar_novedad_libranza()       # H-F5-11
         con_huella._ne_validar_novedad_de_ausencia()    # Q-112
-        if not self.env.context.get('ne_recalculo_automatico'):
-            con_huella._ne_validar_entradas_de_ausencia()   # una ausencia aprobada incompleta en las entradas de trabajo detiene el cálculo
         con_huella._ne_liq_validar_nomina_posterior()   # P0: una nómina no vuelve a pagar días que una liquidación confirmada cerró
         con_huella._ne_validar_nomina_tras_cesantias()  # Q-78
         con_huella._ne_validar_novedad_de_cesantias()   # Q-78
@@ -1245,6 +1243,9 @@ class HrPayslip(models.Model):
                 ne_sugeridos=sugeridos, ne_retencion=cifras_retencion, ne_rete_operacion=operacion, ne_calculo=uuid.uuid4().hex)).compute_sheet()
             recibos._ne_registrar_ajustes(sugeridos)
             recibos.with_context(ne_calculando=True)._ne_regenerar_conceptos()          # CC-12: la huella nueva aún no está guardada
+        if not self.env.context.get('ne_recalculo_automatico'):
+            # Una ausencia aprobada incompleta en las entradas de trabajo detiene el cálculo. Va DESPUÉS del nativo: las entradas de un recibo recién creado se generan dentro de ``compute_sheet`` (``flush_all``).
+            con_huella._ne_validar_entradas_de_ausencia()
         colombia._ne_validar_terceros_deducciones()
         con_huella._ne_liq_guardar_pagados()            # P0: los recibos del mes cuyos días resta la liquidación
         con_huella.with_context(ne_rete_operacion=operacion)._ne_rete_guardar_cifras(cifras_retencion)          # R-2: antes de la huella, que lee lo sumado
