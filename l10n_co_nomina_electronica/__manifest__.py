@@ -1,6 +1,6 @@
 {
     'name': 'Colombia - Nómina',
-    'version': '19.0.1.0.19',
+    'version': '19.0.1.0.20',
     'category': 'Human Resources/Payroll',
     'countries': ['co'],
     'summary': 'Generación y envío de Nómina Electrónica a la DIAN (Resolución 000013 de 2021)',
@@ -141,6 +141,7 @@ Funcionalidades principales:
         'wizard/hr_pila_wizard_v2_views.xml',
         'views/l10n_co_pila_planilla_views.xml',
     ],
+    'post_init_hook': 'post_init_hook',
     'installable': True,
     'application': True,
     'auto_install': False,
