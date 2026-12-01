@@ -1018,6 +1018,30 @@ Valor vigente: <strong>1.0</strong>.</p></field>
     </record>
 
     <!-- H-F3-04 (decisión del TL del 22-nov): la parte de SOLIDARIDAD del aporte al FSP, para dividir el total por tramo en las dos parejas del nodo FondoSP del XML (Ley 797/2003 art. 8). -->
+    <record id="rule_parameter_pila_multiplo_ibc" model="hr.rule.parameter">
+        <field name="name">Colombia: PILA - Múltiplo del Ingreso Base de Cotización</field>
+        <field name="code">l10n_co_pila_multiplo_ibc</field>
+        <field name="country_id" ref="base.co"/>
+        <field name="description" type="html"><p>Múltiplo al que sube el valor en la planilla PILA (un múltiplo exacto no sube): el IBC de cada cotizante se reporta al peso superior. Decreto 780 de 2016, art. 3.2.1.5, modificado por el Decreto 1990 de 2016. Valor vigente: <strong>1</strong>.</p></field>
+    </record>
+    <record id="rule_parameter_pila_multiplo_ibc_v" model="hr.rule.parameter.value">
+        <field name="parameter_value">1</field>
+        <field name="rule_parameter_id" ref="rule_parameter_pila_multiplo_ibc"/>
+        <field name="date_from" eval="datetime(2016, 12, 6).date()"/>
+    </record>
+
+    <record id="rule_parameter_pila_multiplo_aporte" model="hr.rule.parameter">
+        <field name="name">Colombia: PILA - Múltiplo de los Aportes</field>
+        <field name="code">l10n_co_pila_multiplo_aporte</field>
+        <field name="country_id" ref="base.co"/>
+        <field name="description" type="html"><p>Múltiplo al que sube el valor en la planilla PILA (un múltiplo exacto no sube): cada aporte se liquida al múltiplo de 100 superior. Decreto 780 de 2016, art. 3.2.1.5, modificado por el Decreto 1990 de 2016. Valor vigente: <strong>100</strong>.</p></field>
+    </record>
+    <record id="rule_parameter_pila_multiplo_aporte_v" model="hr.rule.parameter.value">
+        <field name="parameter_value">100</field>
+        <field name="rule_parameter_id" ref="rule_parameter_pila_multiplo_aporte"/>
+        <field name="date_from" eval="datetime(2016, 12, 6).date()"/>
+    </record>
+
     <record id="rule_parameter_fsp_pct_solidaridad" model="hr.rule.parameter">
         <field name="name">Colombia: FSP - % Subcuenta de Solidaridad</field>
         <field name="code">l10n_co_fsp_pct_solidaridad</field>

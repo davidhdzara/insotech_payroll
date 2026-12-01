@@ -14,10 +14,12 @@ Genera el archivo PILA completo con registros Tipo 01 (encabezado)
 
 import base64
 import logging
+import math
 from datetime import date, timedelta
 
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
+from odoo.tools.misc import format_amount
 
 from ..services import pila_generator_v2
 from ..services import dian_utils
@@ -183,6 +185,12 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
         currency_field='currency_id',
         readonly=True,
     )
+    summary_total_fsp = fields.Monetary(
+        string='Total Fondo de Solidaridad', currency_field='currency_id', readonly=True)
+    summary_diferencias = fields.Text(
+        string='Diferencia planilla contra recibos', readonly=True,
+        help='Lo que la planilla paga de más o de menos frente a lo causado en los recibos, por el redondeo de la planilla (D. 780 de 2016, art. 3.2.1.5) y el IBC consolidado del mes. Los recibos y el asiento no cambian: '
+             'la diferencia se registra al pagar.')
     summary_total_nomina = fields.Monetary(
         string='Valor total de la nómina',
         help='Campo 20 del encabezado de la planilla: suma del IBC de Caja de Compensación de los cotizantes del archivo. No es el neto pagado.',
@@ -392,6 +400,8 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
             'summary_total_sena': resumen['total_aporte_sena'],
             'summary_total_icbf': resumen['total_aporte_icbf'],
             'summary_total_general': resumen['total_general'],
+            'summary_total_fsp': resumen['total_aporte_fsp'],
+            'summary_diferencias': self._ne_pila_diferencias(cotizantes),
             'summary_total_nomina': self._ne_valor_total_nomina(cotizantes),
         }
         self.write(vals)
@@ -666,6 +676,56 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
         return recibos.sorted(lambda slip: (slip.date_to, slip.date_from, slip.id))[-1]
 
     # ──────────────────────────────────────────────────────────────────
+    # Redondeo de la planilla (D. 780/2016 art. 3.2.1.5, mod. D. 1990/2016) y fondo de solidaridad
+    # ──────────────────────────────────────────────────────────────────
+    def _ne_pila_redondear(self, valor, parametro):
+        """``valor`` al múltiplo superior que fija el parámetro (un múltiplo exacto no sube). El redondeo previo a 5 decimales evita que la coma flotante suba un valor exacto."""
+        self.ensure_one()
+        fecha = date(int(self.year), int(self.month), 1) if self.year and self.month else fields.Date.context_today(self)
+        multiplo = self.env['hr.rule.parameter']._get_parameter_from_code(parametro, fecha)
+        return int(math.ceil(round(valor / multiplo, 5)) * multiplo)
+
+    def _ne_pila_ibc(self, valor):
+        return self._ne_pila_redondear(valor, 'l10n_co_pila_multiplo_ibc')
+
+    def _ne_pila_aporte(self, valor):
+        return self._ne_pila_redondear(valor, 'l10n_co_pila_multiplo_aporte')
+
+    def _ne_pila_fsp(self, payslip, ibc, descontado):
+        """``(solidaridad, subsistencia)``, campos 51 y 52 (Ley 797/2003 art. 8), solo si en el mes se descontó el fondo: el ingreso base por el porcentaje de cada subcuenta según su tramo. Si el ingreso base del mes no llega al
+        umbral y aun así hubo descuento, lo descontado va en la de solidaridad."""
+        if self.company_id.currency_id.is_zero(descontado):
+            return 0, 0
+        total = payslip._ne_rete_fsp_pct(ibc)
+        if not total:
+            return self._ne_pila_aporte(descontado), 0
+        solidaridad = min(payslip._rule_parameter('l10n_co_fsp_pct_solidaridad', payslip._ne_fecha_parametros()), total)
+        return self._ne_pila_aporte(ibc * solidaridad / 100.0), self._ne_pila_aporte(ibc * (total - solidaridad) / 100.0)
+
+    # Subsistema -> (campos del registro, códigos de las líneas de los recibos)
+    _NE_PILA_SUBSISTEMAS = (
+        ('Pensión', ('cotizacion_pension',), ('CO_PENSION_EMP', 'CO_PENSION_CIA')),
+        ('Fondo de solidaridad', ('aporte_fsp_subcuenta', 'aporte_fsp_subsistencia'), ('CO_FSP',)),
+        ('Salud', ('cotizacion_salud',), ('CO_SALUD_EMP', 'CO_SALUD_CIA')),
+        ('Riesgos laborales', ('cotizacion_arl',), ('CO_ARL_CIA',)),
+        ('Caja de compensación', ('aporte_ccf',), ('CO_CCF_CIA',)),
+        ('SENA', ('aporte_sena',), ('CO_SENA_CIA',)),
+        ('ICBF', ('aporte_icbf',), ('CO_ICBF_CIA',)),
+    )
+
+    def _ne_pila_diferencias(self, cotizantes):
+        """Texto con la planilla contra los recibos por subsistema; solo los que difieren."""
+        lineas = []
+        for nombre, campos, codigos in self._NE_PILA_SUBSISTEMAS:
+            planilla = sum(c.get(campo) or 0 for c in cotizantes for campo in campos)
+            recibos = sum(c.get('_recibos', {}).get(codigo, 0.0) for c in cotizantes for codigo in codigos)
+            if abs(planilla - recibos) >= 1.0:
+                lineas.append(_('%(subsistema)s: planilla %(planilla)s, recibos %(recibos)s, diferencia %(diferencia)s.', subsistema=nombre,
+                                planilla=format_amount(self.env, planilla, self.currency_id), recibos=format_amount(self.env, recibos, self.currency_id),
+                                diferencia=format_amount(self.env, planilla - recibos, self.currency_id)))
+        return '\n'.join(lineas) or False
+
+    # ──────────────────────────────────────────────────────────────────
     # Builder: Datos de cotizante (Tipo 02)
     # ──────────────────────────────────────────────────────────────────
     def _aportes_salud_pension(self, ibc_sp, ibc_sln, dias_sp, dias_sln, tarifa_afp, tarifa_eps, _p,
@@ -684,10 +744,10 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
         return {
             'ibc_pension': ibc_sp if cotiza else ibc_normal,
             'dias_pension': dias_sp if cotiza else dias_sp - dias_sln,
-            'cotizacion_pension': round(
+            'cotizacion_pension': self._ne_pila_aporte(
                 ibc_normal * tarifa_afp
                 + (ibc_sln * _p('l10n_co_pct_pension_empleador') / 100 if cotiza else 0.0)),
-            'cotizacion_salud': round(
+            'cotizacion_salud': self._ne_pila_aporte(
                 ibc_normal * tarifa_eps
                 + (0.0 if exonerado else ibc_sln * _p('l10n_co_pct_salud_empleador') / 100)),
         }
@@ -758,9 +818,9 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
             getattr(contract, 'l10n_co_ne_integral_salary', False))
 
         # IBC y dias por subsistema: del consolidado mensual (40%, piso, techo ya aplicados)
-        ibc_sp = consolidado.ibc_sp
-        ibc_arl = consolidado.ibc_arl
-        ibc_paraf = consolidado.ibc_paraf
+        ibc_sp = self._ne_pila_ibc(consolidado.ibc_sp)          # Q-32: el IBC reportado va al peso superior y los aportes salen de él
+        ibc_arl = self._ne_pila_ibc(consolidado.ibc_arl)
+        ibc_paraf = self._ne_pila_ibc(consolidado.ibc_paraf)
         dias_sp = consolidado.dias_sp
         dias_arl = consolidado.dias_arl
         dias_paraf = consolidado.dias_paraf
@@ -814,11 +874,12 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
         dias_pension = sp['dias_pension']
         cotizacion_pension = sp['cotizacion_pension']
         cotizacion_salud = sp['cotizacion_salud']
-        cotizacion_arl = round(ibc_arl * tarifa_arl)
-        aporte_ccf_val = round(ibc_paraf * tarifa_ccf)
-        aporte_sena_val = round(ibc_paraf * tarifa_sena)
-        aporte_icbf_val = round(ibc_paraf * tarifa_icbf)
-        avp_afiliado = get_line('CO_PENSION_VOL')
+        cotizacion_arl = self._ne_pila_aporte(ibc_arl * tarifa_arl)
+        aporte_ccf_val = self._ne_pila_aporte(ibc_paraf * tarifa_ccf)
+        aporte_sena_val = self._ne_pila_aporte(ibc_paraf * tarifa_sena)
+        aporte_icbf_val = self._ne_pila_aporte(ibc_paraf * tarifa_icbf)
+        avp_afiliado = self._ne_pila_aporte(get_line('CO_PENSION_VOL'))
+        fsp_solidaridad, fsp_subsistencia = self._ne_pila_fsp(payslip, max(ibc_sp - ibc_sln, 0.0), fsp)          # Q-33: sobre los días SLN el trabajador no aporta
         total_pension = cotizacion_pension + avp_afiliado          # Q-113: campo 50 = 47 + 48 + 49 (este último, 0); el fondo de solidaridad va solo en los campos 51 y 52
 
         return {
@@ -893,8 +954,9 @@ class L10nCoHrPilaWizardV2(models.TransientModel):
             'avp_afiliado': avp_afiliado,
             'avp_aportante': 0,
             'total_cotizacion_pension': total_pension,
-            'aporte_fsp_subcuenta': round(fsp),
-            'aporte_fsp_subsistencia': 0,
+            'aporte_fsp_subcuenta': fsp_solidaridad,
+            'aporte_fsp_subsistencia': fsp_subsistencia,
+            '_recibos': {codigo: get_line(codigo) for _nombre, _campos, codigos in self._NE_PILA_SUBSISTEMAS for codigo in codigos},          # no va al archivo
             'valor_no_retenido': 0,
 
             # Salud

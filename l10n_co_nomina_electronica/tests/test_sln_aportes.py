@@ -3,6 +3,7 @@
 el empleador paga salud (la exoneración del Art. 114-1 no la cubre) y pensión patronal solo si la
 compañía lo decide. Nómina y PILA deben coincidir. Nivel de verificación: recibos reales con
 compute_sheet y las fuentes de SLN simuladas (mock); PILA vía su función de aportes."""
+import math
 from datetime import date
 from unittest import mock
 
@@ -125,31 +126,36 @@ class TestSlnAportes(TransactionCase):
             ibc_sp, _SLN, 30, 10, 0.16, 0.125, lambda code: params[code],
             exonerado=exonerado)
 
+    @staticmethod
+    def _al_cien(valor):
+        """Q-32 (D. 780/2016 art. 3.2.1.5): cada aporte de la planilla sube al múltiplo de 100."""
+        return int(math.ceil(round(valor / 100.0, 5)) * 100)
+
     def test_pila_sln_sin_cuota_del_trabajador(self):
         r = self._pila(True)
         ibc_normal = 3000000.0 - _SLN
-        self.assertEqual(r['cotizacion_salud'], round(ibc_normal * 0.125 + _SLN * 0.085))
-        self.assertEqual(r['cotizacion_pension'], round(ibc_normal * 0.16 + _SLN * 0.12))
+        self.assertEqual(r['cotizacion_salud'], self._al_cien(ibc_normal * 0.125 + _SLN * 0.085))
+        self.assertEqual(r['cotizacion_pension'], self._al_cien(ibc_normal * 0.16 + _SLN * 0.12))
         self.assertEqual((r['ibc_pension'], r['dias_pension']), (3000000.0, 30))
 
     def test_pila_sin_pension_sln_excluye_base_y_dias(self):
         r = self._pila(False)
         ibc_normal = 3000000.0 - _SLN
-        self.assertEqual(r['cotizacion_pension'], round(ibc_normal * 0.16))
+        self.assertEqual(r['cotizacion_pension'], self._al_cien(ibc_normal * 0.16))
         self.assertEqual((r['ibc_pension'], r['dias_pension']), (ibc_normal, 20))
-        self.assertEqual(r['cotizacion_salud'], round(ibc_normal * 0.125 + _SLN * 0.085))
+        self.assertEqual(r['cotizacion_salud'], self._al_cien(ibc_normal * 0.125 + _SLN * 0.085))
 
     def test_pila_sin_sln_igual_que_antes(self):
         self.company.l10n_co_ne_pension_patronal_sln = True
         wizard = self.env['l10n.co.hr.pila.wizard.v2'].new({'company_id': self.company.id})
         r = wizard._aportes_salud_pension(3000000.0, 0.0, 30, 0, 0.16, 0.125, lambda c: 0.0)
-        self.assertEqual(r['cotizacion_salud'], round(3000000.0 * 0.125))
-        self.assertEqual(r['cotizacion_pension'], round(3000000.0 * 0.16))
+        self.assertEqual(r['cotizacion_salud'], self._al_cien(3000000.0 * 0.125))
+        self.assertEqual(r['cotizacion_pension'], self._al_cien(3000000.0 * 0.16))
 
     def test_pila_exonerado_con_sln_salud_patronal_cero_en_sln(self):
         r = self._pila(True, exonerado=True)
         ibc_normal = 3000000.0 - _SLN
-        self.assertEqual(r['cotizacion_salud'], round(ibc_normal * 0.125))
+        self.assertEqual(r['cotizacion_salud'], self._al_cien(ibc_normal * 0.125))
 
     def test_pila_exonerado_mes_100_por_ciento_sln_salud_cero(self):
         """Caso del ejemplo oficial: exonerado y todo el mes SLN => cotización de salud 0."""
@@ -160,7 +166,7 @@ class TestSlnAportes(TransactionCase):
             _SLN, _SLN, 30, 30, 0.16, 0.125, lambda code: params[code], exonerado=True)
         self.assertEqual(r['cotizacion_salud'], 0)
         # la pensión patronal sigue su regla propia
-        self.assertEqual(r['cotizacion_pension'], round(_SLN * 0.12))
+        self.assertEqual(r['cotizacion_pension'], self._al_cien(_SLN * 0.12))
 
     def test_nomina_exonerado_con_sln_salud_cero(self):
         self.company.l10n_co_ne_exoneration_1607 = True

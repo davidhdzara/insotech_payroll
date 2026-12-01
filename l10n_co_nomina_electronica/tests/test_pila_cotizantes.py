@@ -304,9 +304,9 @@ class TestPilaCotizantesPorEmpleado(TransactionCase):
         _encabezado, detalle = self._archivo(asistente)
         self.assertEqual(len(detalle), 1)
         valores = {campo: self._campo(pila_generator_v2._TIPO_02_FIELDS, detalle[0], campo)
-                   for campo in ('cotizacion_pension', 'avp_afiliado', 'avp_aportante', 'total_cotizacion_pension', 'aporte_fsp_subcuenta', 'nov_avp')}
-        # Q-113 (Anexo 2 PILA, campo 50 = 47 + 48 + 49): 1.280.000 + 200.000 + 0; los 80.000 del fondo de solidaridad van solo en su campo, no sumados al total de pensión.
-        self.assertEqual(valores, {'cotizacion_pension': '1280000', 'avp_afiliado': '200000', 'avp_aportante': '0', 'total_cotizacion_pension': '1480000', 'aporte_fsp_subcuenta': '80000', 'nov_avp': 'X'})
+                   for campo in ('cotizacion_pension', 'avp_afiliado', 'avp_aportante', 'total_cotizacion_pension', 'aporte_fsp_subcuenta', 'aporte_fsp_subsistencia', 'nov_avp')}
+        # Q-113 (Anexo 2 PILA, campo 50 = 47 + 48 + 49): 1.280.000 + 200.000 + 0; los 80.000 del fondo de solidaridad van solo en sus campos, no sumados al total de pensión; Q-33: 8.000.000 x 0,5 % en solidaridad y en subsistencia (Ley 797/2003 art. 8).
+        self.assertEqual(valores, {'cotizacion_pension': '1280000', 'avp_afiliado': '200000', 'avp_aportante': '0', 'total_cotizacion_pension': '1480000', 'aporte_fsp_subcuenta': '40000', 'aporte_fsp_subsistencia': '40000', 'nov_avp': 'X'})
 
     def test_un_aporte_voluntario_reembolsado_no_se_marca(self):
         primera, segunda = self._quincenas(self._contrato('Devuelto', '1000000019'))

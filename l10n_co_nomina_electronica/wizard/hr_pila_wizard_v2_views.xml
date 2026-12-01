@@ -89,7 +89,11 @@
                             <group>
                                 <field name="summary_total_general"
                                        string="Total General Aportes"/>
+                                <field name="summary_total_fsp"/>
                             </group>
+                        </group>
+                        <group string="Diferencia planilla contra recibos" invisible="not summary_diferencias">
+                            <field name="summary_diferencias" nolabel="1" colspan="2"/>
                         </group>
                         <group string="Detalle de Aportes">
                             <group>

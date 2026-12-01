@@ -457,6 +457,7 @@ def compute_summary(cotizantes: list[dict]) -> dict:
         - total_aporte_ccf: float
         - total_aporte_sena: float
         - total_aporte_icbf: float
+        - total_aporte_fsp: float (campos 51 y 52; entra en el total general)
         - total_general: float
     """
     resumen = {
@@ -471,6 +472,7 @@ def compute_summary(cotizantes: list[dict]) -> dict:
         'total_aporte_ccf': 0.0,
         'total_aporte_sena': 0.0,
         'total_aporte_icbf': 0.0,
+        'total_aporte_fsp': 0.0,
         'total_general': 0.0,
     }
 
@@ -488,6 +490,7 @@ def compute_summary(cotizantes: list[dict]) -> dict:
         resumen['total_aporte_ccf'] += float(cot.get('aporte_ccf') or 0)
         resumen['total_aporte_sena'] += float(cot.get('aporte_sena') or 0)
         resumen['total_aporte_icbf'] += float(cot.get('aporte_icbf') or 0)
+        resumen['total_aporte_fsp'] += float(cot.get('aporte_fsp_subcuenta') or 0) + float(cot.get('aporte_fsp_subsistencia') or 0)
 
     resumen['total_general'] = (
         resumen['total_aporte_pension']
@@ -496,6 +499,7 @@ def compute_summary(cotizantes: list[dict]) -> dict:
         + resumen['total_aporte_ccf']
         + resumen['total_aporte_sena']
         + resumen['total_aporte_icbf']
+        + resumen['total_aporte_fsp']
     )
 
     return resumen
