@@ -950,10 +950,10 @@ class HrPayslip(models.Model):
     def _ne_embargos_calcular(self, salario_neto, smmlv, manual=0.0):
         """Total de embargos a descontar y su reparto por asignacion.
 
-        Misma logica que tenia la regla CO_EMBARGO en linea: cada embargo con
-        su tope (Art. 155/156 CST), en orden de prelacion, reducido hasta que
-        el remanente no baje del SMMLV (piso de minimo vital). El input manual
-        `manual` tambien respeta el piso; como no tiene juzgado, si excede lo
+        En orden de prelacion (alimentos, cooperativa, civil). Q-126: alimentos y cooperativa suman hasta el 50 % del
+        neto de ley entre todos (CST art. 156: «todo salario»); los civiles, la quinta parte del excedente sobre el
+        SMMLV entre todos y sin dejar el neto bajo el SMMLV (CST arts. 154 y 155). El input manual `manual` no pasa
+        del 50 %; como no tiene juzgado, si excede lo
         que reparten las asignaciones con tercero se rechaza (sin tercero no
         hay asiento por tercero).
         """
@@ -965,20 +965,26 @@ class HrPayslip(models.Model):
             key=lambda a: self._NE_PRIORIDAD_EMBARGO.get(a.other_input_type_id.code, 99))
         factor = self._rule_parameter('l10n_co_factor_embargo_civil', self._ne_fecha_parametros())
         pct = self._rule_parameter('l10n_co_pct_tope_embargo_alimentos', self._ne_fecha_parametros())
-        total = 0.0
+        total = usado_civil = usado_otros = 0.0
         filas = []
         for emb in ordenados:
             individual = emb._l10n_co_compute_embargo_amount(
                 salario_neto, smmlv, self.date_from,
                 factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct)
-            espacio = max(0.0, (salario_neto - total) - smmlv)
-            aplicado = min(individual, espacio, emb._ne_falta_por_pagar())          # Q-117: con valor total, nunca más de lo que falta
+            civil = emb.other_input_type_id.code == 'L10N_CO_EMBARGO_CIVIL'
+            if civil:
+                espacio = min(max(0.0, salario_neto - smmlv) * factor - usado_civil, (salario_neto - total) - smmlv)
+            else:
+                espacio = salario_neto * pct / 100.0 - usado_otros
+            aplicado = min(individual, max(0.0, espacio), emb._ne_falta_por_pagar())          # Q-117: con valor total, nunca más de lo que falta
             total += aplicado
+            usado_civil += aplicado if civil else 0.0
+            usado_otros += 0.0 if civil else aplicado
             filas.append({
                 'partner_id': emb.l10n_co_partner_id.id,
                 'attachment_id': emb.id, 'amount': aplicado})
         if manual and manual > 0:
-            manual_topado = min(manual, max(0.0, salario_neto - smmlv))
+            manual_topado = min(manual, max(0.0, salario_neto * pct / 100.0))
             if manual_topado > total + 0.005:
                 raise UserError(_(
                     'El ajuste manual de embargo (%(manual).2f) de la nomina '
@@ -1047,7 +1053,8 @@ class HrPayslip(models.Model):
         solo sobre ese grupo. Alimentos/cooperativa: hasta el 50% del grupo y,
         si la orden alcanza prestaciones (Art. 344), hasta el 50% de ellas,
         limitado a la deuda si tiene monto total. La indemnizacion solo si la
-        orden la alcanza. Piso de minimo vital solo sobre el grupo salarial.
+        orden la alcanza. Q-126: alimentos y cooperativa suman hasta el 50 % entre
+        todos; el piso del SMMLV y la quinta parte son solo de los civiles.
         Devuelve (filas, disponible) con lo que queda por concepto.
         """
         self.ensure_one()
@@ -1060,7 +1067,7 @@ class HrPayslip(models.Model):
         sal_ley = max(0.0, sal - legal)
         vac_ley = max(0.0, vac - max(0.0, legal - sal))
         base_grupo = sal_ley + vac_ley
-        usado_grupo = usado_ind = usado_pres = 0.0
+        usado_grupo = usado_ind = usado_pres = usado_civil = usado_otros = 0.0
         filas = []
         for emb in self._ne_liq_embargos_vigentes():
             con_ind = emb.l10n_co_alcanza_indemnizacion
@@ -1068,8 +1075,14 @@ class HrPayslip(models.Model):
             individual = emb._l10n_co_compute_embargo_amount(
                 base, smmlv, self.date_from,
                 factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct)
-            espacio = max(0.0, (base - usado_grupo - usado_ind) - smmlv)
-            aplicado = min(individual, espacio, emb._ne_falta_por_pagar())
+            civil = emb.other_input_type_id.code == 'L10N_CO_EMBARGO_CIVIL'
+            if civil:
+                espacio = min(max(0.0, base - smmlv) * factor - usado_civil, (base - usado_grupo - usado_ind) - smmlv)
+            else:
+                espacio = base * pct / 100.0 - usado_otros
+            aplicado = min(individual, max(0.0, espacio), emb._ne_falta_por_pagar())
+            usado_civil += aplicado if civil else 0.0
+            usado_otros += 0.0 if civil else aplicado
             en_grupo = min(aplicado, max(0.0, base_grupo - usado_grupo))
             en_ind = aplicado - en_grupo
             usado_grupo += en_grupo

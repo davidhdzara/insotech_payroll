@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Regresion del refactor de embargos: hr.payslip._ne_embargos_calcular debe
 dar el MISMO monto que el calculo inline anterior de la regla CO_EMBARGO
-(topes Art. 155/156 CST, prelacion y piso de minimo vital). `_legacy` es la
-transcripcion fiel del bloque anterior de la regla, conservada solo aqui."""
+(topes Art. 154 a 156 CST y prelacion). `_legacy` es la cuenta escrita a mano
+con la que se compara (Q-126: el piso del SMMLV dejo de aplicar a alimentos y cooperativa)."""
 
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase, tagged
@@ -46,16 +46,22 @@ class TestEmbargosRefactor(TransactionCase):
         activos = slip.employee_id.salary_attachment_ids.filtered(
             lambda a: a.state == 'open' and a.other_input_type_id.code in prioridad)
         ordenados = activos.sorted(key=lambda a: prioridad.get(a.other_input_type_id.code, 99))
-        total = 0.0
+        total, usado = 0.0, {True: 0.0, False: 0.0}
         for e in ordenados:
             individual = e._l10n_co_compute_embargo_amount(
                 neto, smmlv, slip.date_from,
                 factor_embargo_civil=slip._rule_parameter('l10n_co_factor_embargo_civil', slip.date_from),
                 pct_tope_embargo_alimentos=slip._rule_parameter('l10n_co_pct_tope_embargo_alimentos', slip.date_from))
-            espacio = max(0.0, (neto - total) - smmlv)
-            total += min(individual, espacio)
+            civil = e.other_input_type_id.code == 'L10N_CO_EMBARGO_CIVIL'
+            if civil:          # Q-126 (CST arts. 154 y 155): quinta parte del excedente y piso del SMMLV, solo el civil
+                espacio = min(max(0.0, neto - smmlv) * 0.2 - usado[True], (neto - total) - smmlv)
+            else:              # CST art. 156: alimentos y cooperativa, hasta el 50 % entre todos
+                espacio = neto * 0.5 - usado[False]
+            aplicado = min(individual, max(0.0, espacio))
+            total += aplicado
+            usado[civil] += aplicado
         if manual and manual > 0:
-            total = max(total, min(manual, max(0.0, neto - smmlv)))
+            total = max(total, min(manual, neto * 0.5))
         return total
 
     def _comparar(self, neto, manual=0.0):
@@ -100,3 +106,20 @@ class TestEmbargosRefactor(TransactionCase):
             [('slip_id', '=', self.slip.id), ('rule_code', '=', 'CO_EMBARGO')])
         self.assertEqual(len(filas), 2)
         self.assertAlmostEqual(sum(filas.mapped('amount')), total, places=2)
+
+    def test_alimentos_y_cooperativa_toman_el_50_por_ciento_del_salario_minimo_y_el_civil_nada(self):
+        """Q-126 (CST art. 156): sobre 1 SMMLV, alimentos 40 % y cooperativa 30 % suman 50 % (alimentos primero); el civil no toca el mínimo (art. 154)."""
+        alimentos = self._embargo('input_l10n_co_embargo_alimentos', porcentaje=40.0)
+        cooperativa = self._embargo('input_l10n_co_embargo_cooperativa', porcentaje=30.0)
+        civil = self._embargo('input_l10n_co_embargo_civil', monto=100000.0)
+        self.assertAlmostEqual(self.slip._ne_embargos_calcular(self.smmlv, self.smmlv), self.smmlv * 0.5, places=2)
+        filas = {f.attachment_id: f.amount for f in self.env['l10n.co.payslip.tercero'].search([('slip_id', '=', self.slip.id)])}
+        self.assertAlmostEqual(filas[alimentos], self.smmlv * 0.4, places=2)
+        self.assertAlmostEqual(filas[cooperativa], self.smmlv * 0.1, places=2)
+        self.assertEqual(filas[civil], 0.0)
+
+    def test_dos_civiles_suman_la_quinta_parte_del_excedente(self):
+        self._embargo('input_l10n_co_embargo_civil', monto=900000.0)
+        self._embargo('input_l10n_co_embargo_civil', monto=900000.0)
+        self.assertAlmostEqual(self.slip._ne_embargos_calcular(self.smmlv + 1000000.0, self.smmlv), 200000.0, places=2)
+

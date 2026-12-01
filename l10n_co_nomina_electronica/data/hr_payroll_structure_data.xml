@@ -1720,7 +1720,7 @@ result = (inputs.get('CO_EMBARGO') and inputs.get('CO_EMBARGO').amount &gt; 0) o
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
-# Topes Art. 155/156 CST, prelacion y piso de minimo vital (T-864/14, CSJ 2026):
+# Topes Art. 154 a 156 CST y prelacion (Q-126: el piso del SMMLV es solo del embargo civil):
 # la logica vive en hr.payslip._ne_embargos_calcular, que tambien persiste el
 # reparto por juzgado/beneficiario para el asiento contable. Base = salario
 # NETO de ley (esta regla corre antes de libranzas y deducciones voluntarias).
