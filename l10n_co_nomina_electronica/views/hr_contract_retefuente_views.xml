@@ -26,20 +26,20 @@
                         <button name="action_calculate_retention_procedure2"
                                 string="Calcular Procedimiento 2 (Semestre Siguiente)"
                                 type="object" class="btn-primary"
-                                confirm="Esto calcula y guarda el porcentaje fijo del próximo semestre a partir del promedio de las últimas 12 nóminas confirmadas. Solo puede hacerse en junio o diciembre. ¿Continuar?"/>
+                                confirm="Esto calcula y guarda el porcentaje fijo del próximo semestre a partir de los pagos gravables de los 12 meses anteriores. Solo puede hacerse en junio o diciembre. ¿Continuar?"/>
                     </div>
 
                     <group string="Histórico Procedimiento 2" name="retefuente_history"
                            invisible="l10n_co_ne_retention_procedure != '2'">
-                        <field name="l10n_co_ne_retention_procedure2_ids" nolabel="1" colspan="2" readonly="1">
-                            <list>
+                        <field name="l10n_co_ne_retention_procedure2_ids" nolabel="1" colspan="2">
+                            <list editable="bottom">
                                 <field name="semester_start"/>
-                                <field name="months_considered"/>
-                                <field name="average_gross"/>
-                                <field name="average_ibc"/>
+                                <field name="months_considered" readonly="1"/>
+                                <field name="average_gross" readonly="1"/>
+                                <field name="average_ibc" readonly="1"/>
                                 <field name="fixed_percentage"/>
-                                <field name="computation_date"/>
-                                <field name="computed_by"/>
+                                <field name="computation_date" readonly="1"/>
+                                <field name="computed_by" readonly="1"/>
                             </list>
                         </field>
                     </group>

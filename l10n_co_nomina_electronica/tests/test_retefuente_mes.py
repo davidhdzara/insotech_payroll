@@ -5,13 +5,13 @@ retienen y no hay reintegros. Qué entra en la base sale del parámetro ``l10n_c
 autorización del administrador de nómina; ningún recibo colombiano se confirma con neto negativo. Valores a mano con la UVT 2026 (52.374): 12.000.000 mensuales retienen 642.432."""
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from freezegun import freeze_time
 
 from odoo import Command
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests.common import TransactionCase, tagged
 
 NATIVO = 'odoo.addons.hr_payroll.models.hr_payslip.HrPayslip.action_payslip_done'
@@ -243,26 +243,34 @@ class TestRetefuenteMes(TransactionCase):
         self.assertGreater(reales['aporte_salud'], 480000.0 + 1.0, 'Premisa: el exceso del 40 % sumó a los aportes')
         self.assertAlmostEqual(-self._total(recibo, 'CO_RETEFUENTE'), self._oraculo(recibo, 32000000.0, 12000000.0, **reales), delta=1.0)
 
+    def _de_un_mes(self, mes, periodicidad='semi-monthly', **extra):
+        """Q-101: el cálculo mira los 12 meses ANTERIORES; un vínculo de un solo mes (``mes`` de 2026) con su porcentaje del semestre ya cargado para poder calcular sus recibos."""
+        fin = date(2026, mes + 1, 1) - timedelta(days=1)
+        contrato = self._contrato(periodicidad=periodicidad, l10n_co_ne_retention_procedure='2', date_start=date(2026, mes, 1), date_end=fin, **extra)
+        contrato.generate_work_entries(date(2026, mes, 1), fin)
+        self.env['l10n.co.retefuente.procedure2'].create({
+            'contract_id': contrato.id, 'semester_start': date(2026, 1 if mes <= 6 else 7, 1), 'fixed_percentage': 0.0, 'months_considered': 1})
+        return contrato
+
     def test_el_porcentaje_fijo_promedia_meses_con_los_aportes_descontados(self):
-        contrato = self._contrato(l10n_co_ne_retention_procedure='2')
-        semestre = self.env['l10n.co.retefuente.procedure2'].create({
-            'contract_id': contrato.id, 'semester_start': date(2026, 7, 1), 'fixed_percentage': 0.0, 'months_considered': 12})
-        recibos = [self._hecho(self._primera(contrato, novedades=[('CO_BONIF_NOSAL', 20000000.0)])), self._hecho(self._segunda(contrato))]
+        contrato = self._de_un_mes(5)
+        recibos = [self._hecho(self._recibo(contrato, date(2026, 5, 1), date(2026, 5, 15), novedades=[('CO_BONIF_NOSAL', 20000000.0)])),
+                   self._hecho(self._recibo(contrato, date(2026, 5, 16), date(2026, 5, 31)))]
         base, ibc = (sum(self._total(r, c) for r in recibos) for c in ('CO_RETEFUENTE_BASE_GROSS', 'CO_RETEFUENTE_BASE_IBC'))
         with freeze_time('2026-06-15'):
             contrato.action_calculate_retention_procedure2()
         calculo = self.config.compute_retefuente(
             contrato.employee_id, base, ibc, ibc, self.company, contract=contrato, force_procedure='1', **self._aportes(*recibos))
+        semestre = self.env['l10n.co.retefuente.procedure2'].search([('contract_id', '=', contrato.id), ('semester_start', '=', date(2026, 7, 1))])
         self.assertEqual(semestre.months_considered, 1)
         self.assertAlmostEqual(semestre.average_gross, base, delta=1.0)
         self.assertAlmostEqual(semestre.fixed_percentage, calculo['retencion_uvt'] / calculo['base_uvt'] * 100, places=2)
 
     def test_el_porcentaje_fijo_usa_la_tabla_vigente_el_dia_del_calculo(self):
         """.334: en diciembre se calcula el semestre siguiente con la tabla vigente ese día, no con la que ya esté cargada para el 1 de enero. Tablas planas: el porcentaje es el de la tabla."""
-        contrato = self._contrato(l10n_co_ne_retention_procedure='2')
-        self.env['l10n.co.retefuente.procedure2'].create({          # el recibo de septiembre necesita el porcentaje de su semestre
-            'contract_id': contrato.id, 'semester_start': date(2026, 7, 1), 'fixed_percentage': 0.0, 'months_considered': 12})
+        contrato = self._de_un_mes(9)
         self._hecho(self._primera(contrato, novedades=[('CO_BONIF_NOSAL', 20000000.0)]))
+        self._hecho(self._segunda(contrato))
         tabla = self.env.ref('l10n_co_nomina_electronica.rule_parameter_tabla_retencion_art383')
         for desde, tarifa in ((date(2026, 12, 1), '0.20'), (date(2027, 1, 1), '0.30')):
             self.env['hr.rule.parameter.value'].create({'rule_parameter_id': tabla.id, 'date_from': desde, 'parameter_value': '[(0, None, %s, 0)]' % tarifa})
@@ -273,10 +281,9 @@ class TestRetefuenteMes(TransactionCase):
 
     def test_el_porcentaje_fijo_se_divide_por_la_uvt_del_anio_del_calculo(self):
         """Q-23 (Decreto 1625/2016, art. 1.2.4.1.4, parágrafo): en diciembre de 2026 se usa la UVT de 2026 aunque la de 2027 ya esté cargada y aunque no exista la configuración de 2027; en junio, igual que antes."""
-        contrato = self._contrato(periodicidad='monthly', l10n_co_ne_retention_procedure='2')
+        contrato = self._de_un_mes(5, periodicidad='monthly')
         Semestres = self.env['l10n.co.retefuente.procedure2']
-        Semestres.create({'contract_id': contrato.id, 'semester_start': date(2026, 7, 1), 'fixed_percentage': 0.0, 'months_considered': 12})          # el recibo de septiembre lo necesita
-        self._hecho(self._recibo(contrato, date(2026, 9, 1), date(2026, 9, 30)))
+        self._hecho(self._recibo(contrato, date(2026, 5, 1), date(2026, 5, 31)))
         uvt = self.env.ref('l10n_co_nomina_electronica.rule_parameter_uvt')
         self.env['hr.rule.parameter.value'].create({'rule_parameter_id': uvt.id, 'date_from': date(2027, 1, 1), 'parameter_value': '100000'})
         self.env['l10n.co.retefuente.uvt'].search([('year', '=', '2027')]).unlink()
@@ -288,6 +295,16 @@ class TestRetefuenteMes(TransactionCase):
                     contrato.action_calculate_retention_procedure2()
                 semestre = Semestres.search([('contract_id', '=', contrato.id), ('semester_start', '=', inicio)])
                 self.assertAlmostEqual(semestre.fixed_percentage, 7.5364, places=2)
+
+    def test_sin_nominas_de_la_ventana_no_se_calcula_y_se_puede_registrar_a_mano(self):
+        """Q-101: ventana de 12 meses anteriores; si faltan nóminas, error que nombra los meses y ofrece registrar el porcentaje a mano."""
+        contrato = self._contrato(periodicidad='monthly', l10n_co_ne_retention_procedure='2')          # ingreso en 2024: el vínculo cubre los 12 meses
+        with freeze_time('2026-12-10'), self.assertRaisesRegex(UserError, 'a mano'):
+            contrato.action_calculate_retention_procedure2()
+        Semestres = self.env['l10n.co.retefuente.procedure2']
+        self.assertEqual(Semestres.create({'contract_id': contrato.id, 'semester_start': date(2027, 1, 1), 'fixed_percentage': 3.5}).fixed_percentage, 3.5)
+        with self.assertRaisesRegex(ValidationError, '1 de enero o el 1 de julio'):
+            Semestres.create({'contract_id': contrato.id, 'semester_start': date(2027, 3, 1), 'fixed_percentage': 3.5})
 
     def test_la_prima_en_procedimiento_2_usa_el_porcentaje_del_contrato(self):
         contrato = self._contrato(salario=20000000.0, l10n_co_ne_retention_procedure='2')

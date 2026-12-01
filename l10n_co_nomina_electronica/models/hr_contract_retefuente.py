@@ -27,14 +27,18 @@ Decisiones confirmadas por David (2026-09-12/13):
   presiona cada semestre -- sin cron automático (Opción 2).
 """
 
-from odoo import fields, models, _
-from odoo.exceptions import UserError
+from datetime import timedelta
+
+from dateutil.relativedelta import relativedelta
+
+from odoo import api, fields, models, _
+from odoo.exceptions import UserError, ValidationError
+from odoo.tools.misc import format_date
 
 _RETENTION_PROCEDURE_CHANGE_MONTHS = (6, 12)
-_STRUCT_XMLID = 'l10n_co_nomina_electronica.hr_payroll_structure_co_nomina'
-_BASE_GROSS_CODE = 'CO_RETEFUENTE_BASE_GROSS'
-_BASE_IBC_CODE = 'CO_RETEFUENTE_BASE_IBC'
 _MAX_MONTHS_AVERAGE = 12
+_DIVISOR_ANIO = 13          # D. 1625/2016 art. 1.2.4.1.4: con los 12 meses, los pagos se dividen por 13
+_CONCEPTO_PRIMA = 'Primas'
 
 
 def _semester_start_for_date(d):
@@ -82,14 +86,51 @@ class HrContractRetefuenteProcedure(models.Model):
                         ))
         return super().write(vals)
 
+    def _ne_promedio_procedimiento2(self, hoy, semestre):
+        """Q-101 (Decreto 1625/2016, art. 1.2.4.1.4): ``(meses, divisor, pagos, base salarial, salud, pensión)`` mensuales promedio. Todos los pagos gravables (nómina, bonificación, prima y liquidación; sin cesantías ni sus
+        intereses) de los 12 meses ANTERIORES al del cálculo (por «Hasta»), divididos por 13 si el vínculo cubre los 12 meses y, si no, por los meses de vinculación. Con un tramo del vínculo sin nómina confirmada no se
+        calcula con datos incompletos: se nombran los meses."""
+        self.ensure_one()
+        primero = hoy.replace(day=1)
+        desde, hasta = primero - relativedelta(months=12), primero - timedelta(days=1)
+        inicio, fin = max(desde, self.date_start), min(hasta, self.date_end or hasta)
+        a_mano = _('También puede registrar el porcentaje a mano en el contrato, en «Histórico Procedimiento 2», para el semestre que inicia %s.', format_date(self.env, semestre))
+        if inicio > fin:
+            raise UserError(_('No hay meses anteriores al del cálculo en el contrato de %(empleado)s para promediar. %(a_mano)s', empleado=self.employee_id.name, a_mano=a_mano))
+        estructuras = {nombre: self.env.ref('l10n_co_nomina_electronica.hr_payroll_structure_co_%s' % nombre) for nombre in ('nomina', 'bonificacion', 'prima', 'liquidacion')}
+        recibos = self.env['hr.payslip'].sudo().search([
+            ('contract_id', '=', self.id), ('struct_id', 'in', [e.id for e in estructuras.values()]), ('state', 'in', ('done', 'paid')),
+            ('date_to', '>=', desde), ('date_to', '<=', hasta)], order='date_to, id')
+        de_nomina = recibos.filtered(lambda r: r.struct_id in (estructuras['nomina'] | estructuras['liquidacion']) and not r.credit_note and not r._ne_rete_reembolsado(self.env['hr.payslip']))
+        cubiertos = set()
+        for recibo in de_nomina:
+            cubiertos |= recibo._ne_dias_comerciales_del_tramo(max(recibo.date_from, inicio), min(recibo.date_to, fin))
+        faltan, meses, mes = [], 0, inicio.replace(day=1)
+        while mes <= fin:
+            siguiente = mes + relativedelta(months=1)
+            if not de_nomina or de_nomina[:1]._ne_dias_comerciales_del_tramo(max(mes, inicio), min(siguiente - timedelta(days=1), fin)) - cubiertos:
+                faltan.append(mes)
+            meses, mes = meses + 1, siguiente
+        if faltan:
+            raise UserError(_(
+                'No se puede calcular el porcentaje fijo de %(empleado)s: faltan nóminas confirmadas de %(meses)s (12 meses anteriores al del cálculo). Cárguelas y confírmelas. %(a_mano)s',
+                empleado=self.employee_id.name, meses=', '.join(format_date(self.env, m, date_format='MMMM yyyy') for m in faltan), a_mano=a_mano))
+        sumas = [0.0, 0.0, 0.0, 0.0]
+        for recibo in recibos:
+            cifras = recibo._ne_rete_cifras_de(recibo)
+            prima = sum(recibo.line_ids.filtered(lambda l: l.salary_rule_id.l10n_co_ne_dian_concept == _CONCEPTO_PRIMA).mapped('total'))          # la prima se retiene aparte y no está en la base del mes
+            sumas = [sumas[0] + cifras[0] + prima, sumas[1] + cifras[1], sumas[2] + cifras[2], sumas[3] + cifras[3]]
+        divisor = _DIVISOR_ANIO if self.date_start <= desde and meses == _MAX_MONTHS_AVERAGE else meses
+        return (meses, divisor, *(suma / divisor for suma in sumas))
+
     def action_calculate_retention_procedure2(self):
         """Calcula y guarda el % fijo del semestre siguiente (Art. 384 ET).
 
         Botón manual -- RRHH lo presiona cada junio/diciembre para los
-        contratos en Procedimiento 2. Promedia el ingreso bruto/IBC de los
-        últimos 12 meses con nómina confirmada (o los que haya, si hay menos)
-        de Nómina General, sumando por mes los recibos, aplica la depuración + tabla marginal Art. 383
-        sobre ese promedio (vía ``compute_retefuente(force_procedure='1')``,
+        contratos en Procedimiento 2. Promedia los pagos gravables de los 12
+        meses anteriores (``_ne_promedio_procedimiento2``), aplica la depuración
+        + tabla marginal Art. 383 sobre ese promedio (vía
+        ``compute_retefuente(force_procedure='1')``,
         sin importar el procedimiento por defecto de la configuración
         anual) y guarda el % resultante como el fijo vigente para el
         semestre que arranca. La UVT (y los topes) son los del AÑO DEL CÁLCULO, no los del año del semestre: «se divide por el
@@ -113,35 +154,8 @@ class HrContractRetefuenteProcedure(models.Model):
             else today.replace(month=7, day=1)
         )
 
-        struct = self.env.ref(_STRUCT_XMLID)
-        payslips = self.env['hr.payslip'].search([
-            ('contract_id', '=', self.id),
-            ('struct_id', '=', struct.id),
-            ('state', 'in', ('done', 'paid')),
-        ], order='date_to desc')
-        if not payslips:
-            raise UserError(_(
-                'No hay nóminas confirmadas de Nómina General para este '
-                'contrato -- no se puede calcular el promedio de ingresos '
-                'que exige el Art. 384 ET.'
-            ))
-
-        # R-2 (doc 108 §1): la unidad del promedio es el MES (por «Hasta»), no el recibo: cada recibo guarda su base propia.
-        por_mes = {}
-        for payslip in payslips:
-            mes = por_mes.setdefault((payslip.date_to.year, payslip.date_to.month), [0.0, 0.0, 0.0, 0.0])
-            mes[0] += sum(payslip.line_ids.filtered(lambda l: l.code == _BASE_GROSS_CODE).mapped('total'))
-            mes[1] += sum(payslip.line_ids.filtered(lambda l: l.code == _BASE_IBC_CODE).mapped('total'))
-            salud, pension = payslip._ne_rete_aportes_de(payslip.line_ids)      # lo efectivamente descontado, no un porcentaje de la base
-            mes[2] += salud
-            mes[3] += pension
-        meses = sorted(por_mes, reverse=True)[:_MAX_MONTHS_AVERAGE]
-
-        months_considered = len(meses)
-        avg_gross = sum(por_mes[m][0] for m in meses) / months_considered
-        avg_ibc = sum(por_mes[m][1] for m in meses) / months_considered
-        avg_salud = sum(por_mes[m][2] for m in meses) / months_considered
-        avg_pension = sum(por_mes[m][3] for m in meses) / months_considered
+        meses, divisor, avg_gross, avg_ibc, avg_salud, avg_pension = self._ne_promedio_procedimiento2(today, next_semester_start)
+        months_considered = meses
 
         RetefuenteUvt = self.env['l10n.co.retefuente.uvt']
         rete_cfg = RetefuenteUvt.get_uvt_for_year(today.year, self.company_id)          # Q-23: en diciembre es el año que termina
@@ -263,6 +277,15 @@ class L10nCoRetefuenteProcedure2(models.Model):
         string='Calculado por',
         readonly=True,
     )
+
+    @api.constrains('semester_start', 'fixed_percentage')
+    def _check_registro(self):
+        """También se registra a mano (Q-101): el semestre empieza el 1 de enero o el 1 de julio y el porcentaje va de 0 a 100."""
+        for registro in self:
+            if registro.semester_start.day != 1 or registro.semester_start.month not in (1, 7):
+                raise ValidationError(_('El semestre del Procedimiento 2 empieza el 1 de enero o el 1 de julio.'))
+            if not 0.0 <= registro.fixed_percentage <= 100.0:
+                raise ValidationError(_('El porcentaje fijo va de 0 a 100.'))
 
     _sql_constraints = [
         (
