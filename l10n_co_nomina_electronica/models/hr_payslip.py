@@ -3263,9 +3263,9 @@ class HrPayslip(models.Model):
         """El nativo exige siempre una cuenta bancaria de confianza. Con un medio de pago que no paga a una cuenta (``NE_MEDIOS_CON_CUENTA`` no lo incluye: efectivo, cheque) se abre el mismo registro de pagos nativo con
         las líneas del neto, con las demás condiciones del botón y sin pedir la cuenta; en efectivo propone el «Diario de pago en efectivo» de la compañía si está elegido. Con transferencia o consignación, nativo, y antes se exige
         que el empleado tenga cuenta bancaria: el nativo v19 solo rechaza las cuentas no confiables y sin ninguna abriría el pago."""
-        self._ne_exigir_cuenta_para_pagar()
         sin_cuenta = self._ne_solo_colombia().filtered(lambda r: r.employee_id._ne_medio_pago() not in NE_MEDIOS_CON_CUENTA)
         if not sin_cuenta:
+            self._ne_exigir_cuenta_para_pagar()
             return super().action_register_payment()
         if sin_cuenta != self:
             raise UserError(_('Pague por separado los recibos que van a una cuenta bancaria y los de efectivo o cheque. En efectivo o cheque: %s.', ', '.join(sin_cuenta.mapped('display_name'))))
