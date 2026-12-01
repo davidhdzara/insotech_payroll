@@ -191,6 +191,7 @@ class HrPayslipPromedio(models.Model):
                 if recibo._ne_es_liquidacion():
                     textos += recibo._ne_liq_textos_ces_anteriores()          # Q-134
                 textos += recibo._ne_textos_intereses_pagados()
+                textos += recibo._ne_textos_cierre_mes()
                 textos += recibo._ne_textos_prima_fija()
             except UserError as error:
                 recibo.l10n_co_ne_aviso_variables = error.args[0]

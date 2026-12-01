@@ -283,6 +283,8 @@ class HrPayslipRetencion(models.Model):
                        or comparar(faltante, recibo.l10n_co_ne_rete_faltante))
             vals = {'l10n_co_ne_rete_a_descontar': a_descontar, 'l10n_co_ne_rete_disponible': disponible, 'l10n_co_ne_rete_faltante': faltante}
             sumados = recibo._ne_rete_confirmados_del_mes() if recibo._ne_rete_retiene_mes() else recibo.browse()          # todo el que retiene por el mes protege lo que sumó
+            if recibo._ne_mes_ajusta():
+                sumados |= recibo._ne_mes_previos()          # cierre del mes: lo que completó de aportes y descuentos
             if not recibo.credit_note:
                 sumados |= recibo._ne_liq_pagados()          # P0: los días que la liquidación no volvió a pagar (cualquier procedimiento)
             vals['l10n_co_ne_rete_sumados_ids'] = [Command.set(sumados.ids)]
@@ -335,7 +337,7 @@ class HrPayslipRetencion(models.Model):
             cierre = cierres.filtered(lambda c: not c._ne_rete_reembolsado(reembolsos))[:1]
             if cierre:
                 raise UserError(_(
-                    'No se puede cancelar ni reembolsar «%(recibo)s» de %(empleado)s: «%(cierre)s», ya confirmado, lo tuvo en cuenta (retención en la fuente del mes, o días que la liquidación ya no pagó). '
+                    'No se puede cancelar ni reembolsar «%(recibo)s» de %(empleado)s: «%(cierre)s», ya confirmado, lo tuvo en cuenta (retención en la fuente, aportes o descuentos del mes, o días que la liquidación ya no pagó). '
                     'Cancele primero «%(cierre)s» (o reembólselo y confirme ese reembolso) y vuelva a intentarlo.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name, cierre=cierre.number or cierre.name))
 
     def _ne_validar_retencion_reembolso(self):

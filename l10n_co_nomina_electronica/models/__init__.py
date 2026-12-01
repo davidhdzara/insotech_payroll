@@ -53,6 +53,7 @@ from . import hr_payslip_cesantias      # Q-78: cesantías anuales y base única
 from . import hr_payslip_cesantias_pendientes          # Q-134: cesantías de años anteriores sin consignar
 from . import hr_payslip_promedio        # CC-12: promedio del salario variable en la prima
 from . import hr_payslip_prima_tramos        # prima con cambio de sueldo fijo: promedio proporcional por tramos
+from . import hr_payslip_cierre_mes          # cierre del mes: aportes y descuentos que son mensuales
 from . import hr_payslip_correo          # Q-72: correo automático de la colilla
 from . import mail_mail                  # Q-72: el comprobante una sola vez
 from . import l10n_co_ne_consecutivo      # .304: después de l10n_co_ne_exchange y de l10n_co_ne_documento (la vista SQL lee sus tablas)

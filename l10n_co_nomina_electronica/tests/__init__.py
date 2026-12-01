@@ -223,3 +223,4 @@ from . import test_ausencia_aplazada        # Q-124 (.362)
 from . import test_cesantias_pendientes     # Q-134 (.363)
 from . import test_intereses_cesantias_pagados
 from . import test_prima_tramos
+from . import test_cierre_mes

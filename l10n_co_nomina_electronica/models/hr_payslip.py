@@ -1252,6 +1252,7 @@ class HrPayslip(models.Model):
         con_huella._ne_validar_novedad_de_cesantias()   # Q-78
         con_huella._ne_rete_validar_secuencias()        # R-2: nada de la base puede calcularse después de la retención
         con_huella._ne_rete_validar_pendientes()        # R-2: el recibo que retiene por el mes exige confirmados los que suman antes que él
+        con_huella._ne_mes_validar_pendientes()         # cierre del mes: ídem para aportes y descuentos mensuales
         con_huella._ne_liq_validar_mes()                # P0: la liquidación sabe qué días del mes están pagados, o no se calcula
         con_huella._ne_validar_periodo_de_cesantias()   # Q-78
         con_huella._ne_validar_fondo_de_cesantias()     # Q-78
@@ -2099,6 +2100,7 @@ class HrPayslip(models.Model):
             cesantias=recibo._ne_cesantias_huella(),
             exoneracion=recibo._ne_exoneracion_huella(),
             prima_tramos=recibo._ne_prima_tramos_huella(),
+            cierre_mes=recibo._ne_mes_huella(),
             riesgo=bool(recibo.contract_id) and recibo.contract_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):
