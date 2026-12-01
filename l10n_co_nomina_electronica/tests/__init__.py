@@ -226,3 +226,4 @@ from . import test_prima_tramos
 from . import test_cierre_mes
 from . import test_libranza_deshacer
 from . import test_pila_redondeo
+from . import test_embargo_saldo

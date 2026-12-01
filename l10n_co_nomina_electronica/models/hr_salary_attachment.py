@@ -112,6 +112,11 @@ class HrSalaryAttachment(models.Model):
             rec.l10n_co_es_libranza = code == L10N_CO_LIBRANZA_CODE
             rec.l10n_co_es_embargo = code in L10N_CO_EMBARGO_CODES
 
+    def _ne_falta_por_pagar(self):
+        """Lo que falta de una asignación con valor total; sin total (sin fecha de fin), sin límite."""
+        self.ensure_one()
+        return float('inf') if self.no_end_date else max(0.0, self.total_amount - self.paid_amount)
+
     @api.constrains('employee_ids', 'other_input_type_id')
     def _check_l10n_co_libranza_un_empleado(self):
         for rec in self:
@@ -121,6 +126,9 @@ class HrSalaryAttachment(models.Model):
                     'La libranza "%s" debe tener un solo empleado: el saldo '
                     'pendiente y lo pagado se llevan por empleado.',
                     rec.display_name))
+            if rec.other_input_type_id.code in L10N_CO_EMBARGO_CODES and len(rec.employee_ids) > 1:
+                raise ValidationError(_(
+                    'El embargo «%s» debe tener un solo empleado: lo pagado y lo que falta se llevan por empleado. Use la acción de dividir la asignación.', rec.display_name))
 
     @api.onchange('l10n_co_embargo_porcentaje')
     def _onchange_l10n_co_embargo_porcentaje(self):

@@ -972,7 +972,7 @@ class HrPayslip(models.Model):
                 salario_neto, smmlv, self.date_from,
                 factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct)
             espacio = max(0.0, (salario_neto - total) - smmlv)
-            aplicado = min(individual, espacio)
+            aplicado = min(individual, espacio, emb._ne_falta_por_pagar())          # Q-117: con valor total, nunca más de lo que falta
             total += aplicado
             filas.append({
                 'partner_id': emb.l10n_co_partner_id.id,
@@ -1069,7 +1069,7 @@ class HrPayslip(models.Model):
                 base, smmlv, self.date_from,
                 factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct)
             espacio = max(0.0, (base - usado_grupo - usado_ind) - smmlv)
-            aplicado = min(individual, espacio)
+            aplicado = min(individual, espacio, emb._ne_falta_por_pagar())
             en_grupo = min(aplicado, max(0.0, base_grupo - usado_grupo))
             en_ind = aplicado - en_grupo
             usado_grupo += en_grupo
@@ -1078,8 +1078,7 @@ class HrPayslip(models.Model):
             if emb.other_input_type_id.code != 'L10N_CO_EMBARGO_CIVIL' \
                     and emb.l10n_co_alcanza_prestaciones and pres:
                 en_pres = max(0.0, min(pres * pct / 100.0 - usado_pres, pres - usado_pres))
-                if emb.has_total_amount:
-                    en_pres = min(en_pres, max(0.0, emb.remaining_amount - aplicado))
+                en_pres = min(en_pres, max(0.0, emb._ne_falta_por_pagar() - aplicado))          # salario y prestaciones juntos
                 usado_pres += en_pres
             filas.append({
                 'partner_id': emb.l10n_co_partner_id.id,
@@ -1143,11 +1142,14 @@ class HrPayslip(models.Model):
         self._ne_guardar_reparto('CO_LIQ_LIBRANZAS', filas)
         return sum(f['amount'] for f in filas)
 
+    # Reglas cuyo reparto por tercero se anota en la asignación salarial (pagado, saldo y cierre): libranzas y, desde Q-117, embargos.
+    _NE_CODIGOS_CON_SALDO = ('CO_LIBRANZAS', 'CO_LIQ_LIBRANZAS', 'CO_EMBARGO', 'CO_LIQ_EMBARGO')
+
     def _ne_filas_de_libranza(self, aplicadas):
-        """Cuotas de libranza de estos recibos (filas por tercero), ya aplicadas a la asignacion salarial o todavia no."""
+        """Cuotas de libranza y embargo de estos recibos (filas por tercero), ya aplicadas a la asignacion salarial o todavia no."""
         return self.env['l10n.co.payslip.tercero'].sudo().search([
-            ('slip_id', 'in', self.ids),
-            ('rule_code', 'in', ('CO_LIBRANZAS', 'CO_LIQ_LIBRANZAS')),
+            ('slip_id', 'in', self.ids), ('attachment_id', '!=', False),
+            ('rule_code', 'in', self._NE_CODIGOS_CON_SALDO),
             ('applied', '=', aplicadas)])
 
     def _ne_aplicar_libranzas(self, revertir=False):
@@ -1165,8 +1167,8 @@ class HrPayslip(models.Model):
                 self._ne_reabrir_libranza(row)
             elif row.rule_code == 'CO_LIQ_LIBRANZAS':
                 self._ne_cerrar_libranza_liquidada(row)
-            elif att.has_total_amount and not att.remaining_amount \
-                    and att.state == 'open' and att.employee_count == 1:
+            elif not att.no_end_date and att.total_amount - att.paid_amount <= 0 \
+                    and att.state == 'open' and att.employee_count == 1:          # ``no_end_date``: con fecha de fin, una sin total parece tenerlo (en 0)
                 self._ne_cerrar_libranza(row)
 
     def _ne_cerrar_libranza(self, row):
@@ -1203,13 +1205,14 @@ class HrPayslip(models.Model):
         """Q-115: al confirmar, lo repartido por libranza tiene que ser lo que descuenta la línea; si no, la hoja quedó con un reparto viejo y se anotaría un pago que no se descontó."""
         for recibo in self.filtered(lambda r: not r.credit_note):
             filas = recibo._ne_filas_de_libranza(aplicadas=False)
-            for codigo in ('CO_LIBRANZAS', 'CO_LIQ_LIBRANZAS'):
+            for codigo in self._NE_CODIGOS_CON_SALDO:
                 linea = abs(sum(recibo.line_ids.filtered(lambda l: l.code == codigo).mapped('total')))
                 repartido = sum(filas.filtered(lambda f: f.rule_code == codigo).mapped('amount'))
                 if recibo.currency_id.compare_amounts(linea, repartido):
                     raise UserError(_(
-                        'No se puede confirmar «%(recibo)s» de %(empleado)s: la línea de libranza (%(linea)s) no coincide con lo repartido entre las libranzas (%(repartido)s). Pulse «Calcular hoja» y vuelva a confirmar; si ajustó '
-                        'el valor de la libranza en el recibo, quite el ajuste y cambie la cuota en la asignación salarial.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name,
+                        'No se puede confirmar «%(recibo)s» de %(empleado)s: la línea «%(regla)s» (%(linea)s) no coincide con lo repartido entre las asignaciones salariales (%(repartido)s). Pulse «Calcular hoja» y vuelva a confirmar; si '
+                        'ajustó ese valor en el recibo, quite el ajuste y cambie la cuota en la asignación salarial.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name,
+                        regla=', '.join(recibo.line_ids.filtered(lambda l: l.code == codigo).mapped('name')) or codigo,
                         linea=format_amount(self.env, linea, recibo.currency_id), repartido=format_amount(self.env, repartido, recibo.currency_id)))
 
     def _ne_refrescar_ibc_mensual(self):
@@ -1285,8 +1288,8 @@ class HrPayslip(models.Model):
         con_huella._ne_validar_periodo_de_cesantias()   # Q-78
         con_huella._ne_validar_fondo_de_cesantias()     # Q-78
         con_huella._ne_liq_validar_ces_anteriores()     # Q-134
-        self.env['l10n.co.payslip.tercero'].sudo().search([          # Q-115: un reparto de libranza de un cálculo anterior no sobrevive (la regla puede no volver a correr)
-            ('slip_id', 'in', con_huella.ids), ('rule_code', 'in', ('CO_LIBRANZAS', 'CO_LIQ_LIBRANZAS')), ('applied', '=', False)]).unlink()
+        self.env['l10n.co.payslip.tercero'].sudo().search([          # Q-115 y Q-117: un reparto de un cálculo anterior no sobrevive (la regla puede no volver a correr)
+            ('slip_id', 'in', con_huella.ids), ('rule_code', 'in', self._NE_CODIGOS_CON_SALDO), ('applied', '=', False)]).unlink()
         cifras_retencion = {}
         for company in self.company_id:
             recibos = self.filtered(lambda s, c=company: s.company_id == c).with_company(company)
