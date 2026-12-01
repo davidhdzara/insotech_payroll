@@ -602,6 +602,19 @@ class L10nCoNeDocumento(models.Model):
         otros = recibos.filtered(lambda r: r._ne_fecha_pago_o_falso() and not period <= r._ne_fecha_pago_o_falso() <= fin)
         return faltan, otros
 
+    @api.model
+    def _ne_avisos_dias_del_mes(self, company, employee, period):
+        """Q-70: ``(texto de los días sin nómina, texto de los pagados en otro mes)``, cada uno False si no hay; solo con el mes terminado. Los usan el documento y el asistente de envío."""
+        fin = (period.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        if fields.Date.context_today(self) <= fin:
+            return False, False
+        faltan, otros = self._ne_dias_sin_nomina(company, employee, period)
+        sin = ' '.join(_(
+            'A %(empleado)s le falta la nómina de los días %(dias)s de %(mes)s: el contrato «%(contrato)s» estaba vigente y ningún recibo confirmado los cubre, así que no se reportan. Calcule y confirme ese recibo o '
+            'confirme el mes incompleto.', empleado=employee.name, dias=self._ne_texto_dias(dias), mes=period.strftime('%Y-%m'), contrato=contrato.name) for contrato, dias in faltan)
+        pagados = otros and _('Hay días de %(mes)s pagados en otro mes, que van en el documento de ese mes: %(recibos)s.', mes=period.strftime('%Y-%m'), recibos=', '.join(otros.mapped('display_name')))
+        return sin or False, pagados or False
+
     @staticmethod
     def _ne_texto_dias(dias):
         """«1 a 15, 20»: los días de un mes agrupados en tramos seguidos."""
@@ -1093,6 +1106,12 @@ class L10nCoNeDocumento(models.Model):
             alerta('faltan_recibos', 'warning', _(
                 'Hay recibos del mes que no están en el documento (sin pagar, pagados en otro mes o sin fecha de pago): %(recibos)s.',
                 recibos=', '.join(faltan.mapped('display_name'))), confirmable=True)
+        if not self.legacy and not self.eliminado and not self._ne_es_nota_eliminar():          # Q-70
+            sin_nomina, otro_mes = self._ne_avisos_dias_del_mes(self.company_id, self.employee_id, self.period)
+            if sin_nomina:
+                alerta('dias_sin_nomina', 'warning', sin_nomina, confirmable=True)
+            if otro_mes:
+                alerta('dias_en_otro_mes', 'info', otro_mes)
         sin_cesantias = self._ne_alerta_cesantias()          # Q-78
         if sin_cesantias:
             alerta('cesantias_sin_recibo', 'warning', sin_cesantias)

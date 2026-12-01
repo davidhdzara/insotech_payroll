@@ -338,7 +338,8 @@ class TestDocumentoAsistente(DocumentoFixture, TransactionCase):
         recibos, doc = self._rechazado()
         primero, segundo = recibos.sorted('date_to')
         segundo.write({'state': 'cancel'})
-        self._comprobar_encolado(doc, self._asistente(documentos=doc, enviar=True).action_send_and_print())
+        # Q-70: sin el segundo recibo quedan días del contrato sin nómina: se envía solo confirmando el mes incompleto
+        self._comprobar_encolado(doc, self._asistente(documentos=doc, enviar=True, confirmo=True).action_send_and_print())
         self.assertEqual(doc.payslip_ids, primero)
 
     def test_solo_preparar_recompone_un_rechazado_y_no_lo_encola(self):
