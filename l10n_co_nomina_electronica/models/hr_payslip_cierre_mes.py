@@ -38,11 +38,11 @@ class HrPayslipCierreMes(models.Model):
         return sum(recibos.line_ids.filtered(lambda l: l.code == codigo).mapped('total'))
 
     def _ne_mes_validar_pendientes(self):
-        """Antes de calcular un recibo que completa el mes: las nóminas anteriores del mes tienen que estar confirmadas (o canceladas)."""
+        """Antes de calcular un recibo que completa el mes: las nóminas del mes de periodos que terminan antes de su «Desde» tienen que estar confirmadas (o canceladas). Un borrador del mismo periodo (un duplicado, el
+        corregido de un reembolso) no es un pago anterior."""
         for recibo in self.filtered(lambda r: r.state in _ABIERTOS and r._ne_mes_ajusta()):
             general = recibo.struct_id
-            clave = (recibo.date_to, recibo.id)
-            pendientes = recibo._ne_rete_otros_del_mes().filtered(lambda o: o.struct_id == general and o.state in _ABIERTOS and (o.date_to, o.id) < clave)
+            pendientes = recibo._ne_rete_otros_del_mes().filtered(lambda o: o.struct_id == general and o.state in _ABIERTOS and o.date_to < recibo.date_from)
             if pendientes:
                 raise UserError(_(
                     'No se puede calcular «%(recibo)s» de %(empleado)s: completa los aportes y descuentos del mes y hay nóminas de ese mes sin confirmar: %(pendientes)s. Confírmelas o cancélelas primero y vuelva a '

@@ -19,6 +19,7 @@ class TestCierreMes(TestRetefuenteMes):
     def test_el_cierre_exige_confirmada_la_quincena_anterior(self):
         contrato = self._contrato(salario=3000000.0)
         contrato.l10n_co_ne_retention_procedure = '2'          # sin retención del mes: la exigencia es la del cierre
+        self.env['l10n.co.retefuente.procedure2'].create({'contract_id': contrato.id, 'semester_start': date(2026, 7, 1), 'fixed_percentage': 10.0, 'months_considered': 12})
         self._q1(contrato, hecho=False)
         with self.assertRaisesRegex(UserError, 'sin confirmar'):
             self._segunda(contrato)
