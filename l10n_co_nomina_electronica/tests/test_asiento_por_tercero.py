@@ -19,8 +19,8 @@ APORTES = ('CO_SALUD_CIA', 'CO_PENSION_CIA', 'CO_ARL_CIA', 'CO_CCF_CIA')
 PROVISIONES = ('CO_PROV_PRIMA', 'CO_PROV_CESANTIAS', 'CO_PROV_INT_CES', 'CO_PROV_VACACIONES')
 
 
-@tagged('post_install', '-at_install')
-class TestAsientoPorTercero(TransactionCase):
+class MontajeAsientoPorTercero(TransactionCase):
+    """Montaje compartido (sin pruebas propias): compañía, cuentas en las reglas y recibo calculado."""
 
     @classmethod
     def setUpClass(cls):
@@ -79,6 +79,10 @@ class TestAsientoPorTercero(TransactionCase):
 
     def _valor(self, recibo, codigo):
         return abs(sum(recibo.line_ids.filtered(lambda l: l.code == codigo).mapped('total')))
+
+
+@tagged('post_install', '-at_install')
+class TestAsientoPorTercero(MontajeAsientoPorTercero):
 
     # ── el tercero de cada línea ─────────────────────────────────────
     def test_cada_linea_lleva_su_tercero_y_los_importes_son_los_de_la_hoja(self):

@@ -225,6 +225,7 @@ from . import test_ausencia_aplazada
 from . import test_cesantias_pendientes
 from . import test_entradas_de_ausencia
 from . import test_asiento_por_tercero
+from . import test_asiento_importes_fijos
 from . import test_secuencias_al_instalar
 from . import test_certificacion_y_ambiente
 from . import test_demo_no_es_aceptado

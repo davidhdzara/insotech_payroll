@@ -179,8 +179,7 @@ class TestPagarNeto(TransactionCase):
         netos = [e for e in self._entradas() if e['account_id'] == self.neto_por_pagar.id]
         self.assertEqual(len(netos), 1)
         self.assertEqual(netos[0]['partner_id'], self.empleado.work_contact_id.id)
-        net = self.regla_net.with_company(self.company)
-        self.assertFalse(net.account_credit | net.account_debit, 'Sin cuenta en NET no hay línea del neto identificable')
+        self.assertFalse(self.recibo._ne_cuentas_del_neto(), 'Sin cuenta en NET no hay línea del neto identificable')
 
     # ── la guarda (ROJA hasta E-10) ──────────────────────────────────
     def test_la_guarda_da_error_si_la_cuenta_esta_en_net_y_en_la_regla_del_modulo_y_nombra_las_dos(self):

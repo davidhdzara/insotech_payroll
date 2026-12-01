@@ -3151,13 +3151,18 @@ class HrPayslip(models.Model):
             return [registrada] if registrada else []
         return self._ne_fechas_pagos_contables()
 
+    def _ne_cuentas_del_neto(self):
+        """Cuenta(s) de la regla nativa ``NET`` de la estructura en la compañía del recibo."""
+        self.ensure_one()
+        nativas = self.struct_id.rule_ids.with_company(self.company_id).filtered(lambda r: r.code == 'NET')
+        return nativas.account_credit | nativas.account_debit
+
     def _ne_lineas_del_neto(self):
         """Línea(s) del asiento del recibo que son el neto del empleado (E-10, doc 64): las de la cuenta de la regla nativa ``NET`` de
         la estructura con el empleado como tercero (``work_contact_id``; el nativo solo lo pone a la línea de la regla ``NET``). Sin
         cuenta en ``NET`` (configuración anterior, cuenta en ``CO_NETO``) no hay línea del neto identificable: vacío."""
         self.ensure_one()
-        nativas = self.struct_id.rule_ids.with_company(self.company_id).filtered(lambda r: r.code == 'NET')
-        cuentas = nativas.account_credit | nativas.account_debit
+        cuentas = self._ne_cuentas_del_neto()
         if not cuentas:
             return self.move_id.line_ids.browse()
         contacto = self.employee_id.work_contact_id
