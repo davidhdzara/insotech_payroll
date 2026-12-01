@@ -70,3 +70,28 @@ class TestCierreMes(TestRetefuenteMes):
         segunda = self._segunda(alto)
         for codigo in ('CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA'):
             self.assertAlmostEqual(self._total(segunda, codigo), self._total(primera, codigo), delta=1.0, msg=codigo)
+
+    # ── CC-01: descuentos mensuales del contrato ──
+    def test_el_sindicato_de_50000_se_descuenta_en_dos_mitades_y_el_mensual_completo(self):
+        contrato = self._contrato(salario=3000000.0, l10n_co_ne_sindicato=50000.0, l10n_co_ne_sindicato_partner_id=self.entidad.id)
+        primera = self._q1(contrato)
+        self.assertAlmostEqual(self._total(primera, 'CO_SINDICATO'), -25000.0)
+        self.assertAlmostEqual(self._total(self._segunda(contrato), 'CO_SINDICATO'), -25000.0)
+        mensual = self._contrato(salario=3000000.0, periodicidad='monthly', l10n_co_ne_sindicato=50000.0, l10n_co_ne_sindicato_partner_id=self.entidad.id)
+        self.assertAlmostEqual(self._total(self._recibo(mensual, date(2026, 9, 1), date(2026, 9, 30)), 'CO_SINDICATO'), -50000.0)
+
+    def test_la_novedad_cuenta_contra_el_mes(self):
+        for novedad, resto in ((40000.0, -10000.0), (60000.0, 0.0)):
+            with self.subTest(novedad=novedad):
+                contrato = self._contrato(salario=3000000.0, l10n_co_ne_cooperativa=50000.0, l10n_co_ne_cooperativa_partner_id=self.entidad.id)
+                primera = self._q1(contrato, novedades=[('CO_COOPERATIVA', novedad)])
+                self.assertAlmostEqual(self._total(primera, 'CO_COOPERATIVA'), -novedad)
+                self.assertAlmostEqual(self._total(self._segunda(contrato), 'CO_COOPERATIVA'), resto)
+
+    def test_la_liquidacion_avisa_lo_pendiente_y_no_lo_cobra(self):
+        contrato = self._contrato(salario=3000000.0, l10n_co_ne_sindicato=50000.0, l10n_co_ne_sindicato_partner_id=self.entidad.id)
+        self._q1(contrato)
+        liquidacion = self._recibo(contrato, date(2026, 1, 1), date(2026, 9, 30), estructura=self.liquidacion, calculado=False)
+        textos = ' '.join(liquidacion._ne_textos_cierre_mes())
+        self.assertIn('no cobra los descuentos mensuales', textos)
+        self.assertIn('25', textos)

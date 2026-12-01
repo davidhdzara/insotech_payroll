@@ -50,7 +50,7 @@ class HrPayslipCierreMes(models.Model):
 
     def _ne_mes_codigos_leidos(self):
         """Los códigos cuyas líneas de otros recibos del mes entran en el cálculo (huella)."""
-        return ('CO_IBC_SP', 'CO_IBC_SLN', 'CO_FSP', 'CO_IBC_PARAF', 'CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA')
+        return ('CO_IBC_SP', 'CO_IBC_SLN', 'CO_FSP', 'CO_IBC_PARAF', 'CO_SALUD_CIA', 'CO_SENA_CIA', 'CO_ICBF_CIA') + tuple(self._NE_DESCUENTOS_DEL_CONTRATO)
 
     # ── CC-02: fondo de solidaridad pensional (Ley 100/1993 arts. 18, 20 y 27) ──
     def _ne_fsp_pct(self, ibc):
@@ -125,10 +125,45 @@ class HrPayslipCierreMes(models.Model):
             falta += recibo._ne_mes_suma(recibo, base) * pct / 100.0 - recibo._ne_mes_suma(recibo, codigo)
         return self.currency_id.round(falta) if abs(falta) >= 1.0 else 0.0
 
+    # ── CC-01: descuentos mensuales del contrato ──
+    _NE_DESCUENTOS_DEL_CONTRATO = {
+        'CO_SINDICATO': 'l10n_co_ne_sindicato', 'CO_AFC': 'l10n_co_ne_afc', 'CO_PENSION_VOL': 'l10n_co_ne_pension_voluntaria',
+        'CO_COOPERATIVA': 'l10n_co_ne_cooperativa', 'CO_PLAN_COMP': 'l10n_co_ne_plan_complementario', 'CO_EDUCACION': 'l10n_co_ne_educacion',
+    }
+
+    def _ne_pendiente_del_descuento(self, codigo):
+        """Lo que falta del valor mensual del contrato después de lo descontado en las nóminas confirmadas del mes (una novedad también cuenta); nunca negativo."""
+        self.ensure_one()
+        mensual = self.contract_id[self._NE_DESCUENTOS_DEL_CONTRATO[codigo]] or 0.0
+        return max(mensual + self._ne_mes_suma(self._ne_mes_previos(), codigo), 0.0) if mensual > 0 else 0.0
+
+    def _ne_descuento_del_contrato(self, codigo, novedad):
+        """Valor (positivo) de la regla ``codigo`` en este recibo. La novedad reemplaza el valor en su recibo. Sin ella: en el recibo que completa el mes, lo pendiente; en los demás, el mensual repartido por los días
+        pagados sobre el mes comercial, sin pasar de lo pendiente (diseño del 29-nov, D1)."""
+        self.ensure_one()
+        if novedad > 0:
+            return novedad
+        mensual = self.contract_id[self._NE_DESCUENTOS_DEL_CONTRATO[codigo]] or 0.0
+        if mensual <= 0:
+            return 0.0
+        if not self._ne_mes_aplica():
+            return mensual
+        pendiente = self._ne_pendiente_del_descuento(codigo)
+        if self._ne_mes_ajusta():
+            return self.currency_id.round(pendiente)
+        dias_mes = self._rule_parameter('l10n_co_dias_mes_comercial', self._ne_fecha_parametros())
+        return self.currency_id.round(min(mensual * min(self._ne_dias_pagables(), dias_mes) / dias_mes, pendiente))
+
     def _ne_textos_cierre_mes(self):
         """Avisos del recibo sobre lo del mes (no bloquean)."""
         self.ensure_one()
         textos = []
+        if self.date_to and self.contract_id and not self.credit_note and self._ne_solo_colombia() and self._ne_es_liquidacion():
+            faltan = [(self.contract_id._fields[campo].string, self._ne_pendiente_del_descuento(codigo)) for codigo, campo in self._NE_DESCUENTOS_DEL_CONTRATO.items()]
+            faltan = ', '.join('%s %s' % (nombre, formatLang(self.env, valor, currency_obj=self.currency_id)) for nombre, valor in faltan if valor >= 1.0)
+            if faltan:
+                textos.append(_('La liquidación no cobra los descuentos mensuales del contrato de %(empleado)s y en el mes falta: %(faltan)s. Si hay autorización para descontarlos, agréguelos como novedad o ajuste.',
+                                empleado=self.employee_id.name, faltan=faltan))
         if self._ne_mes_ajusta() and self.line_ids and self._ne_mes_previos() and not self._ne_no_cotiza_pension():
             ibc = max(0.0, self._ne_mes_suma(self, 'CO_IBC_SP') - self._ne_mes_suma(self, 'CO_IBC_SLN'))
             _pct, falta = self._ne_fsp_del_mes(ibc)
