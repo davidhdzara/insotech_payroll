@@ -3261,7 +3261,9 @@ class HrPayslip(models.Model):
     # ── «Pagar» sin cuenta bancaria (efectivo o cheque) ──────────────
     def action_register_payment(self):
         """El nativo exige siempre una cuenta bancaria de confianza. Con un medio de pago que no paga a una cuenta (``NE_MEDIOS_CON_CUENTA`` no lo incluye: efectivo, cheque) se abre el mismo registro de pagos nativo con
-        las líneas del neto, con las demás condiciones del botón y sin pedir la cuenta; en efectivo propone el «Diario de pago en efectivo» de la compañía si está elegido. Con transferencia o consignación, nativo."""
+        las líneas del neto, con las demás condiciones del botón y sin pedir la cuenta; en efectivo propone el «Diario de pago en efectivo» de la compañía si está elegido. Con transferencia o consignación, nativo, y antes se exige
+        que el empleado tenga cuenta bancaria: el nativo v19 solo rechaza las cuentas no confiables y sin ninguna abriría el pago."""
+        self._ne_exigir_cuenta_para_pagar()
         sin_cuenta = self._ne_solo_colombia().filtered(lambda r: r.employee_id._ne_medio_pago() not in NE_MEDIOS_CON_CUENTA)
         if not sin_cuenta:
             return super().action_register_payment()
@@ -3292,6 +3294,15 @@ class HrPayslip(models.Model):
         if diario and all(r.employee_id._ne_medio_pago() == '10' for r in self):
             contexto['default_journal_id'] = diario.id
         return netas.action_register_payment(ctx=contexto)
+
+    def _ne_exigir_cuenta_para_pagar(self):
+        """UserError si algún recibo colombiano de un medio de pago que paga a una cuenta es de un empleado sin ninguna cuenta bancaria."""
+        sin = self._ne_solo_colombia().filtered(lambda r: r.employee_id._ne_medio_pago() in NE_MEDIOS_CON_CUENTA and not r.employee_id.sudo().bank_account_ids)
+        if sin:
+            raise UserError(_(
+                'No se puede pagar: %(detalle)s. Registre la cuenta bancaria del empleado (Personal > Contacto privado > Cuentas bancarias) y permita pagos a ella, o cambie su medio de pago.',
+                detalle='; '.join(_('%(empleado)s no tiene cuenta bancaria y su medio de pago es «%(medio)s»', empleado=r.employee_id.name, medio=dict(NE_MEDIOS_PAGO)[r.employee_id._ne_medio_pago()])
+                                  for r in (grupo[:1] for grupo in sin.grouped('employee_id').values()))))
 
     def _ne_cuentas_del_neto(self):
         """Cuenta(s) de la regla nativa ``NET`` de la estructura en la compañía del recibo."""

@@ -77,9 +77,18 @@ class TestPagarEfectivo(base.MontajePagarNeto):
         self.assertNotIn('default_journal_id', accion['context'])
 
     def test_con_transferencia_sin_cuenta_de_confianza_sigue_el_error_nativo(self):
-        self.empleado.l10n_co_ne_payment_method = '47'
+        cuenta = self.env['res.partner.bank'].create({'acc_number': '987654321', 'partner_id': self.empleado.work_contact_id.id, 'allow_out_payment': False})
+        self.empleado.write({'bank_account_ids': [(6, 0, [cuenta.id])], 'l10n_co_ne_payment_method': '47'})
         with self.assertRaisesRegex(UserError, 'untrusted'):
             self._pagar()
+
+    def test_con_transferencia_sin_ninguna_cuenta_se_detiene_y_dice_que_completar(self):
+        self.empleado.l10n_co_ne_payment_method = '47'
+        self.assertFalse(self.empleado.bank_account_ids, 'Premisa: sin cuentas')
+        with self.assertRaises(UserError) as error:
+            self._pagar()
+        for dato in (self.empleado.name, 'no tiene cuenta bancaria', 'Cuentas bancarias'):
+            self.assertIn(dato, str(error.exception))
 
     def test_mezclar_efectivo_y_cuenta_bancaria_se_detiene(self):
         otro = self.env['hr.employee'].create({
