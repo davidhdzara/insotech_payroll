@@ -81,10 +81,23 @@ class HrPayslipLiquidacionDatos(models.Model):
     def _ne_textos_liq_datos(self):
         """Avisos del recibo sobre los datos de la liquidación."""
         self.ensure_one()
+        textos = self._ne_textos_liq_indemnizacion()
         faltan = self._ne_liq_faltantes()
         if faltan:
-            return [_('Esta liquidación de %(empleado)s no se puede confirmar todavía. %(faltan)s', empleado=self.employee_id.name, faltan=' '.join(faltan))]
-        return []
+            return textos + [_('Esta liquidación de %(empleado)s no se puede confirmar todavía. %(faltan)s', empleado=self.employee_id.name, faltan=' '.join(faltan))]
+        return textos
+
+    def _ne_textos_liq_indemnizacion(self):
+        """Con salario variable, la indemnización se calcula sobre el sueldo del contrato: se dice la base usada y el promedio variable que no entra (CST art. 64)."""
+        self.ensure_one()
+        if not (self._ne_liq_aplica_datos() and self.l10n_co_ne_liquidacion_cause == 'sin_justa_causa' and self._ne_liq_causa_cesantias()):
+            return []
+        variable = self._ne_cesantias_datos()['variable']
+        if not variable or self.currency_id.is_zero(variable['promedio']):
+            return []
+        return [_('La indemnización de %(empleado)s se calculó sobre el sueldo del contrato (%(sueldo)s). Tiene un promedio de pagos variables de %(variable)s que no entra en esa base: revise cuál corresponde (CST, artículo 64) y, si '
+                  'es otra, ajuste la línea.', empleado=self.employee_id.name, sueldo=format_amount(self.env, self.contract_id.wage, self.currency_id),
+                  variable=format_amount(self.env, variable['promedio'], self.currency_id))]
 
     def _ne_liq_validar_datos(self):
         """Al confirmar: no se confirma una liquidación a la que le faltan datos."""

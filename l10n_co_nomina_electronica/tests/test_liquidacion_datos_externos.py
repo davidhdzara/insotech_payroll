@@ -55,3 +55,11 @@ class TestLiquidacionDatosExternos(TestRetefuenteMes):
         liquidacion = self._liq(contrato, retiro=date(2026, 8, 31))
         self.assertAlmostEqual(liquidacion._ne_promedio_prima()['promedio'], 600000.0, delta=1.0)
         self.assertAlmostEqual(self._total(liquidacion, 'CO_LIQ_PRIMA'), 3600000.0 * 60 / 360, delta=2000.0)
+
+    def test_la_indemnizacion_con_variable_avisa_la_base_usada(self):
+        contrato = self._viejo(ingreso=date(2026, 1, 1))
+        con = self._liq(contrato, novedades=[('CO_VAR_PRIMA_CES', 900000.0)], l10n_co_ne_liquidacion_cause='sin_justa_causa')
+        self.assertIn('no entra en esa base', ' '.join(con._ne_textos_liq_indemnizacion()))
+        con.action_payslip_cancel()
+        sin = self._liq(contrato, l10n_co_ne_liquidacion_cause='sin_justa_causa')
+        self.assertFalse(sin._ne_textos_liq_indemnizacion())
