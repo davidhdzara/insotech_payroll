@@ -18,6 +18,7 @@ from lxml import etree
 
 from odoo.tests.common import TransactionCase, tagged
 from .common_dane import ciudad_con_dane
+from .common_documento import numerar_como_produccion
 
 
 @tagged('post_install', '-at_install')
@@ -71,6 +72,10 @@ class TestNeConsecutivePrefixGuard(TransactionCase):
         cls.electronica_sequence = cls.env['ir.sequence'].search(
             [('code', '=', 'l10n_co_nomina.electronica')], limit=1,
         )
+
+    def setUp(self):
+        super().setUp()
+        numerar_como_produccion(self)          # Q-114
 
     def _make_payslip(self, name, is_adjustment=False):
         employee = self.env['hr.employee'].create({'l10n_co_ne_worker_type': '01', 'l10n_co_ne_worker_subtype': '00', 

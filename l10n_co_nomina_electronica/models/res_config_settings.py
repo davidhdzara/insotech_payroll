@@ -67,14 +67,15 @@ class ResConfigSettings(models.TransientModel):
     l10n_co_ne_adjust_prefix = fields.Char(related='company_id.l10n_co_ne_adjust_prefix', readonly=False)
     l10n_co_ne_sequence_id = fields.Many2one(
         related='company_id.l10n_co_ne_sequence_id', readonly=False,
-        domain="[('code', 'like', 'l10n_co_nomina.')]",
+        domain="[('code', '=', 'l10n_co_nomina.electronica')]",
     )
     l10n_co_ne_pre_sequence_id = fields.Many2one(
         related='company_id.l10n_co_ne_pre_sequence_id', readonly=False,
-        domain="[('code', 'like', 'l10n_co_nomina.')]",
+        domain="[('code', '=', 'l10n_co_nomina.temporal')]",
     )
 
     # .304 (doc 77): control manual del último consecutivo que viajó y contadores informativos
+    l10n_co_ne_aviso_numeracion = fields.Char(related='company_id.l10n_co_ne_aviso_numeracion')
     l10n_co_ne_ultimo_nomina = fields.Integer(related='company_id.l10n_co_ne_ultimo_nomina', readonly=False)
     l10n_co_ne_ultimo_ajuste = fields.Integer(related='company_id.l10n_co_ne_ultimo_ajuste', readonly=False)
     l10n_co_ne_consecutivos_usados = fields.Integer(related='company_id.l10n_co_ne_consecutivos_usados', readonly=True)

@@ -78,10 +78,12 @@ class TestOficialGeneraXml(real.TestDocumentoGenerarReal):
 
     def _afirmar_xml_completo(self, recibo):
         self.assertEqual(recibo.l10n_co_ne_state, 'generated')
-        self.assertTrue(recibo.l10n_co_ne_consecutive.startswith('NE'))
+        self.assertTrue(recibo.l10n_co_ne_consecutive.startswith('HNE'))          # Q-114: en habilitación se numera aparte
         self.assertRegex(recibo.l10n_co_ne_cune, r'^[0-9a-f]{96}$')
         raiz = etree.fromstring(base64.b64decode(recibo.l10n_co_ne_xml_attachment_id.datas))
         self.assertEqual(raiz.find('.//{*}InformacionGeneral').get('CUNE'), recibo.l10n_co_ne_cune, 'El CUNE del XML es el del recibo')
+        numero = raiz.find('.//{*}NumeroSecuenciaXML')
+        self.assertEqual((numero.get('Prefijo'), numero.get('Prefijo') + numero.get('Consecutivo')), ('HNE', recibo.l10n_co_ne_consecutive))
         esperado = cune_service.compute_software_security_code('SOFT-REAL', 'PIN-REAL', recibo.l10n_co_ne_consecutive)
         self.assertEqual(raiz.find('.//{*}ProveedorXML').get('SoftwareSC'), esperado, 'SoftwareSC sale del PIN real')
 

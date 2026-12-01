@@ -14,6 +14,7 @@ from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase, tagged
 
 from odoo.addons.l10n_co_nomina_electronica.models import hr_payslip as hr_payslip_mod
+from .common_documento import numerar_como_produccion
 
 
 @tagged('post_install', '-at_install')
@@ -28,6 +29,10 @@ class TestNeConsecutivoSinHuecos(TransactionCase):
             'name': 'Estructura Sin Huecos', 'country_id': co.id})
         cls.structure = cls.env['hr.payroll.structure'].create({
             'name': 'Nómina Sin Huecos', 'type_id': cls.structure_type.id})
+
+    def setUp(self):
+        super().setUp()
+        numerar_como_produccion(self)          # Q-114
 
     def _secuencia(self, implementation, code='l10n_co_nomina.electronica'):
         return self.env['ir.sequence'].create({

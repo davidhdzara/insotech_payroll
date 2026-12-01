@@ -20,6 +20,14 @@ def activar_crons_de_envio(env):
         env.ref('l10n_co_nomina_electronica.%s' % nombre).sudo().write({'active': True})
 
 
+def numerar_como_produccion(caso):
+    """Q-114: para las pruebas que ejercitan la numeración de PRODUCCIÓN (secuencias y prefijos de la compañía) con la compañía en habilitación. La numeración de pruebas tiene las suyas en
+    ``test_numeracion_habilitacion``."""
+    parche = patch.object(type(caso.env['res.company']), '_ne_numeracion_de_pruebas', lambda s: False)
+    parche.start()
+    caso.addCleanup(parche.stop)
+
+
 class DocumentoFixture:
     """Mixin para TransactionCase: crea una compañía colombiana y documentos con recibos pagados."""
 

@@ -23,7 +23,7 @@ from lxml import etree
 from odoo.exceptions import AccessError, UserError
 from odoo.tests.common import TransactionCase, tagged
 
-from .common_documento import DocumentoFixture
+from .common_documento import DocumentoFixture, numerar_como_produccion
 
 
 @tagged('post_install', '-at_install')
@@ -38,6 +38,11 @@ class TestConsecutivosProteccion(DocumentoFixture, TransactionCase):
         cls.Intento = cls.env['l10n.co.ne.documento.intento']
         cls.secuencia_ne = cls.company.l10n_co_ne_sequence_id
         cls.secuencia_na = cls.env['ir.sequence'].search([('code', '=', 'l10n_co_nomina.ajuste'), ('company_id', '=', cls.company.id)], limit=1)
+        (cls.secuencia_ne | cls.secuencia_na).write({'padding': 10})          # Q-114: como en una base ya instalada (las nuevas nacen sin relleno)
+
+    def setUp(self):
+        super().setUp()
+        numerar_como_produccion(self)          # Q-114: aquí se prueban los controles sobre las secuencias de producción
 
     # ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
     def _recibo(self):
@@ -167,6 +172,7 @@ class TestConsecutivosProteccion(DocumentoFixture, TransactionCase):
     def test_09_el_control_manual_de_ajustes_y_su_ayuda_dice_que_cero_es_sin_control(self):
         self.assertIn('0 = sin control manual', self.env['res.company']._fields['l10n_co_ne_ultimo_nomina'].help)
         self.assertIn('0 = sin control manual', self.env['res.company']._fields['l10n_co_ne_ultimo_ajuste'].help)
+        self._produccion()          # Q-114: el control manual solo cuenta en producción
         self._secuencia_en(self.secuencia_ne, 5)
         self.assertEqual(self.company.l10n_co_ne_ultimo_nomina, 0)
         self.assertEqual(self.company._ne_tomar_consecutivo(False), 'NE0000000005', '0: sin control manual')

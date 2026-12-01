@@ -22,7 +22,7 @@ from odoo.tests.common import BaseCase, TransactionCase, tagged
 from odoo.addons.l10n_co_nomina_electronica.services import (
     dian_utils, nomina_xml_builder, nota_ajuste, xml_signer)
 
-from .common_documento import DocumentoFixture
+from .common_documento import DocumentoFixture, numerar_como_produccion
 from .test_documento_generar import FECHA, HORA, PIN, _quincena_con_prima
 from .test_documento_merge import _recibo
 
@@ -145,6 +145,7 @@ class TestDocumentoNotaXml(DocumentoFixture, TransactionCase):
 
     def setUp(self):
         super().setUp()
+        numerar_como_produccion(self)          # Q-114
 
         def fabrica(slip):
             datos = copy.deepcopy(_quincena_con_prima() if slip.date_to.day > 15 else _recibo())

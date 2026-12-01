@@ -7,7 +7,7 @@
         <field name="code">l10n_co_nomina.electronica</field>
         <field name="implementation">no_gap</field>
         <field name="prefix">NE</field>
-        <field name="padding">10</field>
+        <field name="padding">0</field>
         <field name="company_id" eval="False"/>
     </record>
 
@@ -17,7 +17,26 @@
         <field name="code">l10n_co_nomina.ajuste</field>
         <field name="implementation">no_gap</field>
         <field name="prefix">NA</field>
-        <field name="padding">10</field>
+        <field name="padding">0</field>
+        <field name="company_id" eval="False"/>
+    </record>
+
+    <!-- Q-114: fuera de producción (habilitación o proceso de certificación) se numera aparte, para no gastar la numeración de producción. Sin ceros de relleno (Anexo Técnico V1.0, num. 2.3). -->
+    <record id="seq_l10n_co_nomina_hab_electronica" model="ir.sequence">
+        <field name="name">Nómina Electrónica (pruebas)</field>
+        <field name="code">l10n_co_nomina.hab_electronica</field>
+        <field name="implementation">no_gap</field>
+        <field name="prefix">HNE</field>
+        <field name="padding">0</field>
+        <field name="company_id" eval="False"/>
+    </record>
+
+    <record id="seq_l10n_co_nomina_hab_ajuste" model="ir.sequence">
+        <field name="name">Nota de Ajuste Nómina (pruebas)</field>
+        <field name="code">l10n_co_nomina.hab_ajuste</field>
+        <field name="implementation">no_gap</field>
+        <field name="prefix">HNA</field>
+        <field name="padding">0</field>
         <field name="company_id" eval="False"/>
     </record>
 
