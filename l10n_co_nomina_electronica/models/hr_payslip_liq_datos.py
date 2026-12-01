@@ -5,6 +5,8 @@ novedad y, sin ella, la liquidación no se confirma. Nada se supone en silencio.
 
 from datetime import timedelta
 
+from dateutil.relativedelta import relativedelta
+
 from odoo import _, fields, models
 from odoo.exceptions import UserError
 from odoo.tools.misc import format_amount, format_date
@@ -99,7 +101,7 @@ class HrPayslipLiquidacionDatos(models.Model):
         if self._ne_liq_causa_cesantias() and self._ne_liq_novedad('CO_LIQ_CES_SUELDO') is None:
             # CST art. 253: con cambio de sueldo en los últimos tres meses se promedia. Sin nómina de esos meses no se sabe si cambió; con cambio conocido, faltan los meses sin nómina del periodo promediado.
             retiro = self._ne_fin_de_cesantias()
-            desde = max(self.contract_id.date_start, retiro.replace(year=retiro.year - 1, day=1) if retiro.month == 12 else retiro.replace(year=retiro.year - 1, month=retiro.month + 1, day=1))
+            desde = max(self.contract_id.date_start, retiro - relativedelta(years=1) + timedelta(days=1))          # el periodo que promedian las cesantías
             recientes = self._ne_liq_dias_sin_nomina(max(desde, retiro - timedelta(days=89)))
             del_periodo = self._ne_liq_dias_sin_nomina(desde)
             cambio = bool(del_periodo) and abs(self._ne_salario_para_cesantias(desde, retiro) - self.contract_id.wage) > 1.0

@@ -41,6 +41,8 @@ class TestLiquidacionDatosExternos(TestRetefuenteMes):
         sin.action_payslip_cancel()
         igual = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 0.0), ('CO_LIQ_CES_SUELDO', 3000000.0)])
         self.assertAlmostEqual(igual._ne_cesantias_datos()['salario'], 3000000.0, delta=1.0)
+        self.assertFalse(igual._ne_liq_faltantes())
+        igual.l10n_co_ne_liq_datos_revisados = True
         igual._ne_liq_validar_datos()
         igual.action_payslip_cancel()
         antes = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 0.0), ('CO_LIQ_CES_SUELDO', 2000000.0)])
@@ -54,7 +56,8 @@ class TestLiquidacionDatosExternos(TestRetefuenteMes):
             self._hecho(self._recibo(contrato, date(2026, mes, 1), date(2026, mes, 31), novedades=[('CO_COMISIONES', 600000.0)]))
         liquidacion = self._liq(contrato, retiro=date(2026, 8, 31))
         self.assertAlmostEqual(liquidacion._ne_promedio_prima()['promedio'], 600000.0, delta=1.0)
-        self.assertAlmostEqual(self._total(liquidacion, 'CO_LIQ_PRIMA'), 3600000.0 * 60 / 360, delta=2000.0)
+        aux = self.env['hr.rule.parameter']._get_parameter_from_code('l10n_co_aux_transporte', date(2026, 8, 31))
+        self.assertAlmostEqual(self._total(liquidacion, 'CO_LIQ_PRIMA'), (3000000.0 + aux + 600000.0) * 60 / 360, delta=1.0)
 
     def test_la_indemnizacion_con_variable_avisa_la_base_usada(self):
         contrato = self._viejo(ingreso=date(2026, 1, 1))
