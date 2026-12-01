@@ -1162,7 +1162,7 @@ result_rate = payslip._rule_parameter('l10n_co_pct_pension_empleado', payslip.da
             <field name="condition_select">python</field>
             <field name="condition_python">
 # CC-02: por MES en el recibo que lo completa (hr.payslip._ne_fsp). En SLN el trabajador no paga su cuota; quien no cotiza pensión no aporta.
-result = payslip._ne_fsp(result_rules)[0] &gt; 0
+result = not payslip._ne_no_cotiza_pension() and payslip._ne_fsp(result_rules)[0] &gt; 0
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
