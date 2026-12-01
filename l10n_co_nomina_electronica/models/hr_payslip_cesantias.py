@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
 
 from odoo import api, fields, models, _
+from odoo.tools.misc import format_date
 from odoo.exceptions import UserError
 from odoo.tools import float_is_zero, formatLang
 
@@ -75,15 +76,38 @@ class HrPayslipCesantias(models.Model):
 
     @api.model
     def _ne_cesantias_por_atender(self, hoy):
-        """``(intereses, consignar)`` para los avisos del panel de Nómina: recibos confirmados cuyos intereses no figuran pagados (se pagan en enero, Ley 50/1990 art. 99 num. 2) y recibos sin fecha de consignación (ni
+        """``(intereses, consignar)`` para los avisos del panel de Nómina: recibos confirmados cuyos intereses no figuran pagados (se pagan en enero, Ley 50/1990 art. 99 num. 2; ver ``_ne_con_intereses_por_pagar``) y recibos sin fecha de consignación (ni
         pagados por una liquidación) cuyo plazo para consignar al fondo (parámetro ``l10n_co_cesantias_plazo_consignacion``: mes y día del año siguiente, num. 3) no ha vencido en ``hoy``."""
         recibos = self._ne_cesantias_confirmadas()
-        intereses = recibos.filtered(lambda r: r.state == 'done' and any(l.total for l in r.line_ids if l.code == 'CO_CES_INT'))
+        intereses = recibos._ne_con_intereses_por_pagar()
         consignar = self.browse()
         if recibos:
             mes, dia = self.env['hr.rule.parameter']._get_parameter_from_code('l10n_co_cesantias_plazo_consignacion', hoy)
             consignar = recibos.filtered(lambda r: hoy <= date(r.date_to.year + 1, mes, dia) and not r.l10n_co_ne_ces_consignada_el and not r._ne_ces_pagadas_por())
         return intereses, consignar
+
+    def _ne_con_intereses_por_pagar(self):
+        """De estos recibos anuales, los confirmados sin pagar cuyos intereses aún tienen saldo: por empleado, compañía y año, lo liquidado menos lo pagado como «intereses de años anteriores» (``CO_INT_CES_ANT``)
+        en las nóminas confirmadas del año siguiente (un reembolso resta)."""
+        pendientes = self.filtered(lambda r: r.state == 'done' and any(l.total for l in r.line_ids if l.code == 'CO_CES_INT'))
+        con_saldo = self.browse()
+        for (empleado, compania, anio), recibos in pendientes.grouped(lambda r: (r.employee_id, r.company_id, r.date_to.year)).items():
+            pagos = self.sudo().search([
+                ('employee_id', '=', empleado.id), ('company_id', '=', compania.id), ('state', 'in', _CONFIRMADOS),
+                ('date_from', '>=', date(anio + 1, 1, 1)), ('date_from', '<=', date(anio + 1, 12, 31))])
+            pagado = sum(pagos.line_ids.filtered(lambda l: l.code == _INTERESES_ANTERIORES).mapped('total'))
+            liquidado = sum(recibos.line_ids.filtered(lambda l: l.code == 'CO_CES_INT').mapped('total'))
+            if compania.currency_id.compare_amounts(liquidado, pagado) > 0:
+                con_saldo |= recibos
+        return con_saldo
+
+    @api.model
+    def _ne_titulo_plazo_intereses(self, recibos, hoy):
+        """Título de la lista que abre el aviso de intereses: la fecha límite (parámetro ``l10n_co_cesantias_plazo_intereses``) del año más antiguo con saldo y si ya venció."""
+        mes, dia = self.env['hr.rule.parameter']._get_parameter_from_code('l10n_co_cesantias_plazo_intereses', hoy)
+        limite = date(min(recibos.mapped('date_to')).year + 1, mes, dia)
+        texto = _('Intereses de cesantías: VENCIDOS, debían pagarse a más tardar el %s') if hoy > limite else _('Intereses de cesantías: pagar a más tardar el %s')
+        return texto % format_date(self.env, limite)
 
     # ── qué recibo es de cesantías ──
     def _ne_es_cesantias_anuales(self):

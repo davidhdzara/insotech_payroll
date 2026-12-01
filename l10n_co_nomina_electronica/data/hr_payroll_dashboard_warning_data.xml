@@ -112,6 +112,7 @@ recibos = self.env['hr.payslip']._ne_cesantias_por_atender(date.today())[0]
 if recibos:
     warning_count = len(recibos)
     warning_action = self.env['hr.payslip']._ne_accion_consignacion_cesantias(recibos)
+    warning_action['name'] = self.env['hr.payslip']._ne_titulo_plazo_intereses(recibos, date.today())
             </field>
         </record>
 
