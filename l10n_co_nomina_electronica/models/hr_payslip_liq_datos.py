@@ -5,7 +5,7 @@ novedad y, sin ella, la liquidación no se confirma. Nada se supone en silencio.
 
 from datetime import timedelta
 
-from odoo import _, models
+from odoo import _, fields, models
 from odoo.exceptions import UserError
 from odoo.tools.misc import format_amount, format_date
 
@@ -15,6 +15,37 @@ _CONFIRMADOS = ('done', 'paid')
 
 class HrPayslipLiquidacionDatos(models.Model):
     _inherit = 'hr.payslip'
+
+    l10n_co_ne_liq_datos_revisados = fields.Boolean(
+        string='Datos fuera del sistema revisados', copy=False, tracking=True,
+        help='Liquidación con meses sin nómina en el sistema: confirma que revisó los meses sin nómina, el ingreso, el tipo de contrato y su fecha de fin. «Calcular hoja» la quita.')
+    l10n_co_ne_liq_revisado_por = fields.Many2one('res.users', string='Datos revisados por', readonly=True, copy=False)
+    l10n_co_ne_liq_revisado_el = fields.Datetime(string='Fecha de la revisión', readonly=True, copy=False)
+
+    def write(self, vals):
+        if 'l10n_co_ne_liq_datos_revisados' in vals:
+            marcada = vals['l10n_co_ne_liq_datos_revisados']
+            vals = dict(vals, l10n_co_ne_liq_revisado_por=marcada and self.env.uid or False, l10n_co_ne_liq_revisado_el=marcada and fields.Datetime.now() or False)
+        return super().write(vals)
+
+    def compute_sheet(self):
+        res = super().compute_sheet()
+        self.filtered(lambda r: r.state in ('draft', 'verify') and r.l10n_co_ne_liq_datos_revisados).write({'l10n_co_ne_liq_datos_revisados': False})          # lo revisado eran las cifras anteriores
+        return res
+
+    def _ne_texto_liq_revision(self):
+        """El bloque «Datos fuera del sistema»: lo que hay que revisar antes de confirmar; False si la nómina del contrato está completa."""
+        self.ensure_one()
+        if not self._ne_liq_aplica_datos():
+            return False
+        sin_nomina = self._ne_liq_dias_sin_nomina(self.contract_id.date_start)
+        if not sin_nomina:
+            return False
+        contrato = self.contract_id
+        tipo = dict(contrato._fields['l10n_co_ne_contract_type'].selection).get(contrato.l10n_co_ne_contract_type, '')
+        return _('Datos fuera del sistema: sin nómina de %(meses)s; ingreso %(ingreso)s; contrato %(tipo)s, fecha de fin %(fin)s; sueldo vigente %(sueldo)s.', meses=self._ne_texto_meses(sin_nomina),
+                 ingreso=format_date(self.env, contrato.date_start), tipo=tipo, fin=format_date(self.env, contrato.date_end) if contrato.date_end else _('sin registrar'),
+                 sueldo=format_amount(self.env, contrato.wage, self.currency_id))
 
     def _ne_liq_aplica_datos(self):
         self.ensure_one()
@@ -82,6 +113,9 @@ class HrPayslipLiquidacionDatos(models.Model):
         """Avisos del recibo sobre los datos de la liquidación."""
         self.ensure_one()
         textos = self._ne_textos_liq_indemnizacion()
+        revision = self._ne_texto_liq_revision()
+        if revision:
+            textos.append(revision)
         faltan = self._ne_liq_faltantes()
         if faltan:
             return textos + [_('Esta liquidación de %(empleado)s no se puede confirmar todavía. %(faltan)s', empleado=self.employee_id.name, faltan=' '.join(faltan))]
@@ -103,5 +137,8 @@ class HrPayslipLiquidacionDatos(models.Model):
         """Al confirmar: no se confirma una liquidación a la que le faltan datos."""
         for recibo in self:
             faltan = recibo._ne_liq_faltantes()
+            revision = recibo._ne_texto_liq_revision()
+            if revision and not recibo.l10n_co_ne_liq_datos_revisados:
+                faltan.append(_('%s Revíselos y marque «Datos fuera del sistema revisados».', revision))
             if faltan:
                 raise UserError(_('No se puede confirmar la liquidación de %(empleado)s. %(faltan)s', empleado=recibo.employee_id.name, faltan=' '.join(faltan)))

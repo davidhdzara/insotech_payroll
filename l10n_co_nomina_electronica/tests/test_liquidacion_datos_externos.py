@@ -63,3 +63,14 @@ class TestLiquidacionDatosExternos(TestRetefuenteMes):
         con.action_payslip_cancel()
         sin = self._liq(contrato, l10n_co_ne_liquidacion_cause='sin_justa_causa')
         self.assertFalse(sin._ne_textos_liq_indemnizacion())
+
+    def test_confirmar_exige_la_revision_y_recalcular_la_quita(self):
+        contrato = self._viejo()
+        liquidacion = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 0.0), ('CO_LIQ_CES_SUELDO', 3000000.0)])
+        with self.assertRaisesRegex(UserError, 'Datos fuera del sistema'):
+            liquidacion._ne_liq_validar_datos()
+        liquidacion.l10n_co_ne_liq_datos_revisados = True
+        self.assertEqual(liquidacion.l10n_co_ne_liq_revisado_por, self.env.user)
+        liquidacion._ne_liq_validar_datos()
+        liquidacion.compute_sheet()
+        self.assertFalse(liquidacion.l10n_co_ne_liq_datos_revisados)
