@@ -1179,7 +1179,8 @@ class HrPayslip(models.Model):
         """Q-115: al anular una fila, si el cierre lo hizo el módulo y vuelve a quedar saldo, la libranza se reabre con su fecha de fin. Un cierre a mano no se toca."""
         att = row.attachment_id
         cierre = row if row.cerro_asignacion else row.search([('attachment_id', '=', att.id), ('cerro_asignacion', '=', True)], limit=1)
-        if not cierre or att.state != 'close' or (att.has_total_amount and att.total_amount - att.paid_amount <= 0):
+        # ``no_end_date`` y no ``has_total_amount``: el cierre le pone fecha de fin y con ella una libranza sin total parece tenerlo (en 0)
+        if not cierre or att.state != 'close' or (not att.no_end_date and att.total_amount - att.paid_amount <= 0):
             return
         att.action_open()
         att.date_end = cierre.fecha_fin_anterior
