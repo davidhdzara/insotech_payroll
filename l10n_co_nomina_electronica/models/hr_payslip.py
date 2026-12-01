@@ -1966,6 +1966,7 @@ class HrPayslip(models.Model):
             aparte=recibo._ne_rete_aparte_huella(),
             cesantias=recibo._ne_cesantias_huella(),
             exoneracion=recibo._ne_exoneracion_huella(),
+            prima_tramos=recibo._ne_prima_tramos_huella(),
             riesgo=bool(recibo.version_id) and recibo.version_id._ne_clase_riesgo_o_falso())
 
     def _ne_guardar_huella(self):

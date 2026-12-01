@@ -53,6 +53,7 @@ from . import hr_payslip_retencion_aparte # Q-127: retención de la prima y de l
 from . import hr_payslip_promedio        # CC-12: promedio del salario variable en la prima
 from . import hr_payslip_cesantias       # Q-78: cesantías anuales
 from . import hr_payslip_cesantias_pendientes   # Q-134: retiro con cesantías sin consignar
+from . import hr_payslip_prima_tramos        # prima con cambio de sueldo fijo: promedio proporcional por tramos
 from . import hr_payslip_correo          # Q-72: correo automático de la colilla
 from . import hr_payslip_entradas_ausencia # una ausencia incompleta en las entradas de trabajo detiene el recibo
 from . import mail_mail                  # Q-72: el comprobante una sola vez

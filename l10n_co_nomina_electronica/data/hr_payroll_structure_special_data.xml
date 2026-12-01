@@ -38,6 +38,13 @@
             <field name="country_id" ref="base.co"/>
         </record>
 
+        <!-- Prima con cambio de sueldo: el sueldo de los días del semestre sin nómina en el sistema. Sin regla. -->
+        <record id="input_co_prima_sueldo_ext" model="hr.payslip.input.type">
+            <field name="name">Sueldo fijo promedio de los días sin nómina (prima)</field>
+            <field name="code">CO_PRIMA_SUELDO_EXT</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
         <record id="hr_payroll_structure_co_prima" model="hr.payroll.structure">
             <field name="name">Prima de Servicios - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
@@ -49,7 +56,7 @@
                  ausente en el registro de datos. -->
             <field name="use_worked_day_lines" eval="False"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_var_prima_ces')), (4, ref('input_co_prima_sueldo_ext'))]"/>
         </record>
 
         <!-- ==================== CO_PRIMA_BASE ==================== -->
@@ -82,7 +89,8 @@ if version.l10n_co_ne_integral_salary:
     result = 0  # Salario integral no genera prima
 else:
     # CC-12 (CST arts. 127, 253 y 306): mas el promedio mensual de lo variable de los recibos confirmados del semestre (reglas marcadas «Se promedia en prestaciones»).
-    result = _salario + _aux_transporte + payslip._ne_promedio_prima()['promedio']
+    # Con cambio de sueldo fijo en el semestre, la parte fija es el promedio proporcional por tramos (payslip._ne_prima_fija).
+    result = payslip._ne_prima_base_fija(_salario + _aux_transporte) + payslip._ne_promedio_prima()['promedio']
             </field>
             <field name="appears_on_payslip" eval="False"/>
             <!-- Explicitos (eval="False"): un -u no borra un campo que ya no aparece en el registro de
@@ -286,7 +294,7 @@ result = payslip._ne_neto_redondeado(result_rules, 'PREST')
             <field name="name">Liquidacion de Contrato - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
             <field name="country_id" ref="base.co"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_var_prima_ces')), (4, ref('input_co_int_ces_pag_ext'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_var_prima_ces')), (4, ref('input_co_int_ces_pag_ext')), (4, ref('input_co_prima_sueldo_ext'))]"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
         </record>
 
@@ -437,7 +445,8 @@ _aux = 0
 if _salario &lt;= payslip._rule_parameter('l10n_co_smmlv', payslip.date_to) * payslip._rule_parameter('l10n_co_aux_transporte_tope_smmlv', payslip.date_to) and payslip._ne_regimen_cotizante()['paga_auxilio_transporte']:
     _aux = payslip._rule_parameter('l10n_co_aux_transporte', payslip.date_to)
 
-_base = _salario + _aux
+# Con cambio de sueldo fijo en el semestre, el promedio proporcional por tramos (payslip._ne_prima_fija).
+_base = payslip._ne_prima_base_fija(_salario + _aux)
 _fecha_fin = payslip.date_to
 _year = _fecha_fin.year
 
