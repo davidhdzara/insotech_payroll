@@ -147,7 +147,7 @@ class HrSalaryAttachment(models.Model):
 
     def _l10n_co_compute_embargo_amount(self, salario_neto, smmlv, fecha_nomina,
                                          factor_embargo_civil,
-                                         pct_tope_embargo_alimentos):
+                                         pct_tope_embargo_alimentos, fecha_hasta=None):
         """Calcula el valor del embargo respetando topes legales.
 
         Reemplaza l10n.co.hr.embargo.compute_embargo_amount -- misma firma
@@ -158,9 +158,10 @@ class HrSalaryAttachment(models.Model):
         Args:
             salario_neto: float - Salario neto del empleado (devengados - deducciones SS).
             smmlv: float - Salario minimo mensual legal vigente.
-            fecha_nomina: date - Fecha del periodo de nómina (payslip.date_from)
-                contra la que se valida la vigencia del embargo
-                (date_start/date_end), independientemente de `state`.
+            fecha_nomina: date - Inicio del periodo de nómina (payslip.date_from).
+            fecha_hasta: date - Fin del periodo (Q-109): el embargo aplica si sus fechas
+                (date_start/date_end) se cruzan con el periodo, también si empieza dentro
+                de él (CGP art. 593 num. 9). Sin él, solo se mira ``fecha_nomina``.
             factor_embargo_civil: float - Fracción embargable del excedente
                 sobre el SMMLV para embargos civiles (Art. 155 CST). Viene
                 de hr.rule.parameter (l10n_co_factor_embargo_civil).
@@ -175,7 +176,7 @@ class HrSalaryAttachment(models.Model):
         self.ensure_one()
         if self.state != 'open':
             return 0.0
-        if self.date_start and fecha_nomina < self.date_start:
+        if self.date_start and (fecha_hasta or fecha_nomina) < self.date_start:
             return 0.0
         if self.date_end and fecha_nomina > self.date_end:
             return 0.0

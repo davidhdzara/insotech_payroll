@@ -42,3 +42,10 @@ class TestEmbargoSaldo(TestRetefuenteMes):
         contrato, otro = self._contrato(), self._contrato()
         with self.assertRaisesRegex(ValidationError, 'un solo empleado'):
             self._embargo(contrato, employee_ids=[(6, 0, (contrato.employee_id | otro.employee_id).ids)])
+
+    def test_el_embargo_que_empieza_dentro_del_periodo_se_aplica_y_el_vencido_no(self):
+        contrato = self._contrato(salario=4000000.0, periodicidad='monthly')
+        self._embargo(contrato, date_start=date(2026, 9, 20))
+        self._embargo(contrato, tipo='alimentos', date_start=date(2026, 8, 1), date_end=date(2026, 8, 31))
+        self.assertAlmostEqual(self._total(self._septiembre(contrato), 'CO_EMBARGO'), -100000.0)
+

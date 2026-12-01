@@ -970,7 +970,7 @@ class HrPayslip(models.Model):
         for emb in ordenados:
             individual = emb._l10n_co_compute_embargo_amount(
                 salario_neto, smmlv, self.date_from,
-                factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct)
+                factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct, fecha_hasta=self.date_to)
             civil = emb.other_input_type_id.code == 'L10N_CO_EMBARGO_CIVIL'
             if civil:
                 espacio = min(max(0.0, salario_neto - smmlv) * factor - usado_civil, (salario_neto - total) - smmlv)
@@ -1074,7 +1074,7 @@ class HrPayslip(models.Model):
             base = base_grupo + (ind if con_ind else 0.0)
             individual = emb._l10n_co_compute_embargo_amount(
                 base, smmlv, self.date_from,
-                factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct)
+                factor_embargo_civil=factor, pct_tope_embargo_alimentos=pct, fecha_hasta=self.date_to)
             civil = emb.other_input_type_id.code == 'L10N_CO_EMBARGO_CIVIL'
             if civil:
                 espacio = min(max(0.0, base - smmlv) * factor - usado_civil, (base - usado_grupo - usado_ind) - smmlv)
