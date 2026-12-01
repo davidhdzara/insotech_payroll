@@ -1983,7 +1983,8 @@ class L10nCoNeDocumento(models.Model):
                 'is_valid': True, 'status_code': '00', 'detail': '', 'errors': [], 'transport': False, 'fault': [],
                 'status': _('Validado localmente en Modo Demo (sin transmisión real a la DIAN).')}
         else:
-            llave, cert_pem, _der, _cert_obj, _cadena = xml_signer.load_from_certificate(company._get_ne_certificate())
+            llave, cert_pem, _der, _cert_obj, cadena = xml_signer.load_from_certificate(company._get_ne_certificate())
+            company._ne_exigir_cadena_completa(cadena)          # Q-147
             endpoint = company._ne_dian_endpoint()
             respuesta = soap_client.send_nomina_sync(
                 xml_bytes=xml, filename=filename, private_key=llave, cert_pem=cert_pem, endpoint=endpoint,

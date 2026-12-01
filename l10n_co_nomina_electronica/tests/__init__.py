@@ -231,3 +231,4 @@ from . import test_certificacion_y_ambiente
 from . import test_demo_no_es_aceptado
 from . import test_numeracion_habilitacion          # Q-114
 from . import test_secuencias_al_instalar          # Q-114
+from . import test_cadena_de_firma          # Q-147

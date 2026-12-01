@@ -1,6 +1,6 @@
 {
     'name': 'Colombia - Nómina',
-    'version': '18.0.3.0.378',
+    'version': '18.0.3.0.379',
     'post_init_hook': 'post_init_hook',
     'category': 'Human Resources/Payroll',
     'countries': ['co'],

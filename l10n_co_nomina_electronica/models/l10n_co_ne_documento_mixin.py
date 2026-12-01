@@ -550,9 +550,10 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
         )
 
         # Cargar certificado para firmar el sobre SOAP
-        private_key, cert_pem, cert_der, _cert_obj, _cert_chain = (
+        private_key, cert_pem, cert_der, _cert_obj, cert_chain = (
             xml_signer.load_from_certificate(company._get_ne_certificate())
         )
+        company._ne_exigir_cadena_completa(cert_chain)          # Q-147
 
         # Determinar endpoint según ambiente -- único punto, ver ResCompany._ne_dian_endpoint()
         endpoint = company._ne_dian_endpoint()
@@ -868,9 +869,10 @@ class L10nCoNeDocumentoMixin(models.AbstractModel):
             raise UserError(_('No se encontraron XMLs firmados en las nóminas seleccionadas.'))
 
         # Load certificate
-        private_key, cert_pem, cert_der, _cert_obj, _cert_chain = (
+        private_key, cert_pem, cert_der, _cert_obj, cert_chain = (
             xml_signer.load_from_certificate(company._get_ne_certificate())
         )
+        company._ne_exigir_cadena_completa(cert_chain)          # Q-147
 
         # Send test set -- SIEMPRE habilitación (el set de pruebas es un concepto propio de
         # ese ambiente), sin importar l10n_co_ne_environment de la compañía.

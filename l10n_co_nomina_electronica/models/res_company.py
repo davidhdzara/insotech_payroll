@@ -187,6 +187,19 @@ class ResCompany(models.Model):
         self.ensure_one()
         return self.partner_id.country_id.code == 'CO'
 
+    _NE_CERTIFICADOS_MINIMOS = 3          # Anexo Técnico V1.0 (DC25 y sección 7.14, regla 4): hoja, intermedio y raíz en SigningCertificate
+
+    def _ne_exigir_cadena_completa(self, cadena):
+        """Q-147: antes de ENVIAR a la DIAN (habilitación o producción; el Modo Demo no envía), la firma tiene que llevar la cadena completa; con menos, la DIAN rechaza. ``cadena``: la que devuelve
+        ``xml_signer.load_from_certificate``."""
+        self.ensure_one()
+        if cadena is None or len(cadena) >= self._NE_CERTIFICADOS_MINIMOS:
+            return
+        raise UserError(_(
+            'No se envía a la DIAN: el certificado «%(certificado)s» de la compañía «%(compania)s» no tiene la cadena completa (se encontraron %(hay)s de %(minimo)s certificados: el de firma, el intermedio y el raíz). '
+            'Cargue en Ajustes > Contabilidad > Certificados los certificados intermedio y raíz de la entidad certificadora, genere de nuevo el XML y reintente.',
+            certificado=self._get_ne_certificate().display_name, compania=self.name, hay=len(cadena), minimo=self._NE_CERTIFICADOS_MINIMOS))
+
     def _get_ne_certificate(self):
         """Certificado usado para firmar nómina electrónica.
 
