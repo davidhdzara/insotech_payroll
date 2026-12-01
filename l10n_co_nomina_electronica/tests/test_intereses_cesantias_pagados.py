@@ -10,6 +10,7 @@ from datetime import date
 
 from odoo.exceptions import UserError
 from odoo.tests.common import tagged
+from odoo.tools.misc import format_date
 
 from ..services import documento_merge
 from . import test_cesantias_anuales
@@ -49,6 +50,29 @@ class TestInteresesCesantiasPagados(test_cesantias_anuales.MontajeCesantiasAnual
         self.assertIn('Intereses ya pagados en el año (se restan)', anual.l10n_co_calculo_ids.mapped('name'))
         self._hecho(anual)
         self.assertNotIn(anual, self.env['hr.payslip']._ne_cesantias_por_atender(date(2027, 1, 15))[0], 'Sin saldo no queda interés por pagar')
+
+    def test_el_aviso_dice_el_plazo_y_se_apaga_al_pagarlos_como_anios_anteriores(self):
+        contrato = self._trabajador()
+        self._anio(contrato)
+        anual = self._hecho(self._cesantias(contrato))
+        Recibo = self.env['hr.payslip']
+        interes = self._total(anual, 'CO_CES_INT')
+        self.assertIn(anual, Recibo._ne_cesantias_por_atender(date(2027, 1, 15))[0])
+        a_tiempo, vencido = (Recibo._ne_titulo_plazo_intereses(anual, hoy) for hoy in (date(2027, 1, 31), date(2027, 2, 1)))
+        self.assertIn(format_date(self.env, date(2027, 1, 31)), a_tiempo)
+        self.assertNotIn('VENCIDOS', a_tiempo)
+        self.assertIn('VENCIDOS', vencido)
+        self.env['l10n.co.retefuente.uvt'].create({'year': '2027', 'company_id': self.company.id, 'procedure': '1'})
+        self._pago_de_anios_anteriores(contrato, 1, interes - 1000.0)
+        self.assertIn(anual, Recibo._ne_cesantias_por_atender(date(2027, 1, 20))[0], 'Con saldo sigue avisando')
+        segundo = self._pago_de_anios_anteriores(contrato, 2, 1000.0)
+        self.assertNotIn(anual, Recibo._ne_cesantias_por_atender(date(2027, 2, 28))[0])
+        segundo.action_payslip_cancel()
+        self.assertIn(anual, Recibo._ne_cesantias_por_atender(date(2027, 2, 28))[0])
+
+    def _pago_de_anios_anteriores(self, contrato, mes, valor):
+        recibo = self._recibo(contrato, date(2027, mes, 1), date(2027, mes, calendar.monthrange(2027, mes)[1]), novedades=[('CO_INT_CES_ANT', valor)])
+        return self._hecho(recibo)
 
     def test_pagada_una_parte_el_anual_paga_el_saldo(self):
         contrato = self._trabajador()
