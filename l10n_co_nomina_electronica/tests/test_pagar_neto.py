@@ -28,8 +28,8 @@ NETOS = (
     ('hr_payroll_structure_co_prima', 'CO_PRIMA_NETO'), ('hr_payroll_structure_co_bonificacion', 'CO_BON_NETO'))
 
 
-@tagged('post_install', '-at_install')
-class TestPagarNeto(TransactionCase):
+class MontajePagarNeto(TransactionCase):
+    """Montaje compartido (sin pruebas propias): compañía, cuentas, diarios, empleado y su recibo."""
 
     @classmethod
     def setUpClass(cls):
@@ -144,6 +144,10 @@ class TestPagarNeto(TransactionCase):
         if monto is not None:
             valores['amount'] = monto
         return self._asistente_del_boton(linea, valores, todas_las_lineas)._create_payments()
+
+
+@tagged('post_install', '-at_install')
+class TestPagarNeto(MontajePagarNeto):
 
     # ── prerrequisito: C1 se apoya en que cada estructura propia tiene su regla NET ─────────────────
     def test_cada_estructura_propia_tiene_una_sola_regla_net(self):
