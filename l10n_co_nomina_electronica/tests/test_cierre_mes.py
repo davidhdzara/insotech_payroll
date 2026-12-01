@@ -108,3 +108,19 @@ class TestCierreMes(TestRetefuenteMes):
             recibo._ne_validar_cuentas_de_descuentos()
         regla.with_company(self.company).write({'account_debit': pasivo.id, 'account_credit': False})
         recibo._ne_validar_cuentas_de_descuentos()
+
+    # ── libranza: la cuota es por pago (campo nativo); solo se avisa ──
+    def test_la_libranza_avisa_que_la_cuota_va_en_cada_pago_solo_si_hay_varios_al_mes(self):
+        tipo = self.env.ref('l10n_co_nomina_electronica.input_l10n_co_libranza')
+        for periodicidad, avisa in (('semi-monthly', True), ('weekly', True), ('monthly', False)):
+            with self.subTest(periodicidad=periodicidad):
+                contrato = self._contrato(salario=3000000.0, periodicidad=periodicidad)
+                asignacion = self.env['hr.salary.attachment'].create({
+                    'employee_ids': [(6, 0, contrato.employee_id.ids)], 'company_id': self.company.id, 'description': 'Libranza aviso', 'other_input_type_id': tipo.id,
+                    'monthly_amount': 300000.0, 'no_end_date': True, 'date_start': date(2026, 9, 1), 'l10n_co_partner_id': self.entidad.id})
+                self.assertEqual(contrato.employee_id.contract_id, contrato, 'Premisa: el contrato vigente de la ficha')
+                texto = asignacion.l10n_co_aviso_cuota or ''
+                self.assertEqual('en cada pago' in texto, avisa, texto)
+                if avisa:
+                    self.assertIn(contrato.employee_id.name, texto)
+

@@ -28,6 +28,9 @@
                        options="{'no_create': True}"/>
                 <field name="l10n_co_embargo_juzgado"
                        invisible="l10n_co_company_country_code != 'CO' or not l10n_co_embargo_juzgado"/>
+                <div class="alert alert-info" role="alert" colspan="2" invisible="not l10n_co_aviso_cuota">
+                    <field name="l10n_co_aviso_cuota" nolabel="1"/>
+                </div>
                 <field name="l10n_co_saldo_pendiente"
                        invisible="l10n_co_company_country_code != 'CO' or not l10n_co_es_libranza"/>
                 <field name="l10n_co_autoriza_liquidacion"
