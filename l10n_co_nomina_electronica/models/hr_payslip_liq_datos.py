@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from odoo import _, models
 from odoo.exceptions import UserError
-from odoo.tools.misc import format_date
+from odoo.tools.misc import format_amount, format_date
 
 _NOVEDAD_VACACIONES = 'CO_LIQ_VAC_EXT'
 _CONFIRMADOS = ('done', 'paid')
@@ -65,6 +65,17 @@ class HrPayslipLiquidacionDatos(models.Model):
         if sin_nomina and self._ne_liq_novedad(_NOVEDAD_VACACIONES) is None:
             faltan.append(_('Vacaciones: no hay nómina de %(meses)s y no se sabe cuántos días se disfrutaron o compensaron fuera del sistema. Agregue la novedad «%(novedad)s» (0 si ninguno).',
                             meses=self._ne_texto_meses(sin_nomina), novedad=self.env.ref('l10n_co_nomina_electronica.input_co_liq_vac_ext').name))
+        if self._ne_liq_causa_cesantias() and self._ne_liq_novedad('CO_LIQ_CES_SUELDO') is None:
+            # CST art. 253: con cambio de sueldo en los últimos tres meses se promedia. Sin nómina de esos meses no se sabe si cambió; con cambio conocido, faltan los meses sin nómina del periodo promediado.
+            retiro = self._ne_fin_de_cesantias()
+            desde = max(self.contract_id.date_start, retiro.replace(year=retiro.year - 1, day=1) if retiro.month == 12 else retiro.replace(year=retiro.year - 1, month=retiro.month + 1, day=1))
+            recientes = self._ne_liq_dias_sin_nomina(max(desde, retiro - timedelta(days=89)))
+            del_periodo = self._ne_liq_dias_sin_nomina(desde)
+            cambio = bool(del_periodo) and abs(self._ne_salario_para_cesantias(desde, retiro) - self.contract_id.wage) > 1.0
+            if recientes or cambio:
+                faltan.append(_('Cesantías: no hay nómina de %(meses)s y no se sabe si el sueldo cambió. Agregue la novedad «%(novedad)s» con el sueldo promedio de esos días (el vigente, %(vigente)s, si no cambió).',
+                                meses=self._ne_texto_meses(recientes or del_periodo), novedad=self.env.ref('l10n_co_nomina_electronica.input_co_liq_ces_sueldo').name,
+                                vigente=format_amount(self.env, self.contract_id.wage, self.currency_id)))
         return faltan
 
     def _ne_textos_liq_datos(self):

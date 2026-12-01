@@ -32,3 +32,17 @@ class TestLiquidacionDatosExternos(TestRetefuenteMes):
         self.assertAlmostEqual(detalle['pendientes'], causadas - 10.0)
         self.assertAlmostEqual(self._total(con, 'CO_LIQ_VACACIONES'), (causadas - 10.0) * 100000.0, delta=1.0)
         self.assertNotIn('Vacaciones:', ' '.join(con._ne_textos_liq_datos()))
+
+    def test_con_meses_recientes_sin_nomina_las_cesantias_piden_el_sueldo_y_lo_promedian(self):
+        contrato = self._viejo()
+        sin = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 0.0)])
+        with self.assertRaisesRegex(UserError, 'Cesantías'):
+            sin._ne_liq_validar_datos()
+        sin.action_payslip_cancel()
+        igual = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 0.0), ('CO_LIQ_CES_SUELDO', 3000000.0)])
+        self.assertAlmostEqual(igual._ne_cesantias_datos()['salario'], 3000000.0, delta=1.0)
+        igual._ne_liq_validar_datos()
+        igual.action_payslip_cancel()
+        antes = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 0.0), ('CO_LIQ_CES_SUELDO', 2000000.0)])
+        salario = antes._ne_cesantias_datos()['salario']
+        self.assertTrue(2000000.0 <= salario < 2200000.0, salario)          # 11 meses sin nómina a 2.000.000 y el mes del retiro fuera de la ponderación

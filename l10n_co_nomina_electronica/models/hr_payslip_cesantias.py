@@ -170,9 +170,17 @@ class HrPayslipCesantias(models.Model):
         dias_mes = self._rule_parameter('l10n_co_dias_mes_comercial', self._ne_fecha_parametros())
         tres_meses = fin - relativedelta(months=3) + timedelta(days=1)
         cambio = sueldos.filtered(lambda l: l.slip_id.date_to >= tres_meses and abs(l.amount * dias_mes - vigente) > 1.0)
+        # En la liquidación, los días sin nómina del periodo pesan con el sueldo que se declare en la novedad.
+        externo = self._ne_liq_novedad('CO_LIQ_CES_SUELDO') if self._ne_es_liquidacion() else None
+        sin_nomina = len(self._ne_liq_dias_sin_nomina(desde)) if externo is not None else 0
+        if sin_nomina and abs(externo - vigente) > 1.0:
+            cambio = True
         if not cambio:
             return vigente
-        return sum(sueldos.mapped('total')) / sum(sueldos.mapped('quantity')) * dias_mes
+        total, dias = sum(sueldos.mapped('total')), sum(sueldos.mapped('quantity'))
+        if sin_nomina:
+            total, dias = total + externo / dias_mes * sin_nomina, dias + sin_nomina
+        return total / dias * dias_mes if dias else vigente
 
     def _ne_cesantias_datos(self):
         """``{salario, auxilio, promedio, base, variable}`` de las cesantías de este recibo (anual o liquidación). El aprendiz conserva su apoyo, sin promedios."""
