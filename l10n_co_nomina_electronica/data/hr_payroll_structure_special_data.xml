@@ -39,6 +39,13 @@
         </record>
 
         <!-- Prima con cambio de sueldo: el sueldo de los días del semestre sin nómina en el sistema. Sin regla. -->
+        <!-- Liquidación: vacaciones ya disfrutadas o pagadas que no están en el sistema (0 si ninguna). Sin regla. -->
+        <record id="input_co_liq_vac_ext" model="hr.payslip.input.type">
+            <field name="name">Vacaciones disfrutadas o compensadas fuera del sistema (días hábiles)</field>
+            <field name="code">CO_LIQ_VAC_EXT</field>
+            <field name="country_id" ref="base.co"/>
+        </record>
+
         <record id="input_co_prima_sueldo_ext" model="hr.payslip.input.type">
             <field name="name">Sueldo fijo promedio de los días sin nómina (prima)</field>
             <field name="code">CO_PRIMA_SUELDO_EXT</field>
@@ -294,7 +301,7 @@ result = payslip._ne_neto_redondeado(result_rules, 'PREST')
             <field name="name">Liquidacion de Contrato - Colombia</field>
             <field name="type_id" ref="hr_payroll_structure_type_co"/>
             <field name="country_id" ref="base.co"/>
-            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_var_prima_ces')), (4, ref('input_co_int_ces_pag_ext')), (4, ref('input_co_prima_sueldo_ext'))]"/>
+            <field name="input_line_type_ids" eval="[(4, ref('input_co_liq_indemniz')), (4, ref('input_co_liq_vac_ext')), (4, ref('input_co_var_prima_ces')), (4, ref('input_co_int_ces_pag_ext')), (4, ref('input_co_prima_sueldo_ext'))]"/>
             <field name="l10n_co_ne_conceptos_de_pago" eval="True"/>
         </record>
 

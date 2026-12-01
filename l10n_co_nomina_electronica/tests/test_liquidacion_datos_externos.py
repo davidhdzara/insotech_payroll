@@ -1,0 +1,34 @@
+# -*- coding: utf-8 -*-
+"""Liquidación de un contrato con meses sin nómina en el sistema: se declara lo que falta o no se confirma."""
+
+from datetime import date
+
+from odoo.exceptions import UserError
+from odoo.tests.common import tagged
+
+from .test_retefuente_mes import TestRetefuenteMes
+
+
+@tagged('post_install', '-at_install')
+class TestLiquidacionDatosExternos(TestRetefuenteMes):
+
+    def _viejo(self, salario=3000000.0, ingreso=date(2025, 1, 1), **extra):
+        contrato = self._contrato(salario=salario, periodicidad='monthly', date_start=ingreso, **extra)
+        contrato.employee_id.l10n_co_fondo_cesantias_id = self.env['res.partner'].create({'name': 'Fondo Liquidación Externa', 'l10n_co_entity_type': 'cesantias'})
+        return contrato
+
+    def _liq(self, contrato, retiro=date(2026, 9, 30), novedades=(), **extra):
+        return self._recibo(contrato, contrato.date_start, retiro, estructura=self.liquidacion, novedades=novedades, l10n_co_ne_liq_ces_fuera=True, **extra)
+
+    def test_sin_declarar_las_vacaciones_de_fuera_no_se_confirma_y_declaradas_se_restan(self):
+        contrato = self._viejo()
+        sin = self._liq(contrato)
+        with self.assertRaisesRegex(UserError, 'Vacaciones'):
+            sin._ne_liq_validar_datos()
+        causadas = sin._ne_liq_vacaciones_dias()['causados']
+        sin.action_payslip_cancel()
+        con = self._liq(contrato, novedades=[('CO_LIQ_VAC_EXT', 10.0)])
+        detalle = con._ne_liq_vacaciones_dias()
+        self.assertAlmostEqual(detalle['pendientes'], causadas - 10.0)
+        self.assertAlmostEqual(self._total(con, 'CO_LIQ_VACACIONES'), (causadas - 10.0) * 100000.0, delta=1.0)
+        self.assertNotIn('Vacaciones:', ' '.join(con._ne_textos_liq_datos()))

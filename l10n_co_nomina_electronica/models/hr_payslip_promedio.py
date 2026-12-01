@@ -193,6 +193,7 @@ class HrPayslipPromedio(models.Model):
                 textos += recibo._ne_textos_intereses_pagados()
                 textos += recibo._ne_textos_cierre_mes()
                 textos += recibo._ne_textos_prima_fija()
+                textos += recibo._ne_textos_liq_datos()
             except UserError as error:
                 recibo.l10n_co_ne_aviso_variables = error.args[0]
                 continue

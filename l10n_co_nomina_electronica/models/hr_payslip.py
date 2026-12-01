@@ -2221,6 +2221,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_prima_a_la_vez()      # Q-127: la retencion de la prima suma la del semestre
         colombia._ne_validar_retencion_incompleta()
         colombia._ne_validar_neto_no_negativo()
+        colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_liq_validar_datos()          # liquidación: sin datos supuestos
         colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_reparto_de_libranza()          # Q-115
         colombia._ne_validar_retencion_reembolso()
         res = super(HrPayslip, self).action_payslip_done()
@@ -3534,8 +3535,10 @@ class HrPayslip(models.Model):
                 previo.line_ids.filtered(lambda l: l.code == 'CO_VAC_COMP').mapped('total'))
         valor_dia = contract.wage / dias_mes
         compensados = compensado_dinero / valor_dia if valor_dia else 0.0
-        pendientes = max(0.0, causados - disfrutados - compensados)
+        externos = self._ne_liq_novedad('CO_LIQ_VAC_EXT') or 0.0          # disfrutadas o compensadas fuera del sistema
+        pendientes = max(0.0, causados - disfrutados - compensados - externos)
         return {
+            'externos': externos,
             'causados': causados, 'disfrutados': disfrutados,
             'compensados': compensados, 'pendientes': pendientes,
             'valor_dia': valor_dia,
