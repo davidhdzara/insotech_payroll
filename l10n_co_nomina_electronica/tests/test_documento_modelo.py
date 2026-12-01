@@ -111,10 +111,10 @@ class TestDocumentoModelo(TransactionCase):
         doc.eliminado = True
         self.assertEqual(doc.state, 'invoice_accepted')
 
-    def test_los_estados_son_solo_los_cuatro_nativos(self):
+    def test_los_estados_son_los_cuatro_nativos_y_demo(self):
         self.assertEqual(
             {valor for valor, _etiqueta in self.env['l10n.co.ne.documento']._fields['state'].selection},
-            {'invoice_sending_failed', 'invoice_pending', 'invoice_rejected', 'invoice_accepted'})
+            {'invoice_sending_failed', 'invoice_pending', 'invoice_rejected', 'invoice_accepted', 'invoice_demo'})          # Q-44: «Validado en demo (no enviado)»
 
     # ── Migración de estados (.210, doc 53 §26b) ─────────────────────
 
