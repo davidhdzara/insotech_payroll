@@ -37,3 +37,8 @@ class L10nCoPayslipTercero(models.Model):
         string='Aplicado', default=False, copy=False,
         help='Ya se reflejó en lo pagado y el saldo pendiente de la '
              'asignación salarial (al confirmar la nómina).')
+    cerro_asignacion = fields.Boolean(
+        string='Cerró la asignación', readonly=True, copy=False,
+        help='Técnico (Q-115): al aplicar esta fila el módulo cerró la libranza; si al anularla vuelve a quedar saldo, se reabre. Un cierre hecho a mano no se reabre.')
+    fecha_fin_anterior = fields.Date(
+        string='Fecha de fin antes del cierre', readonly=True, copy=False, help='Técnico (Q-115): la fecha de fin que tenía la libranza antes de que el módulo la cerrara.')

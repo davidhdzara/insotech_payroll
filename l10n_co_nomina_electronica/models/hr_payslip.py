@@ -1151,7 +1151,7 @@ class HrPayslip(models.Model):
             ('applied', '=', aplicadas)])
 
     def _ne_aplicar_libranzas(self, revertir=False):
-        """Refleja (o revierte) lo descontado en pagado y saldo pendiente."""
+        """Refleja (o revierte) lo descontado en pagado y saldo pendiente. Idempotente: solo toca las filas del otro estado."""
         signo = -1 if revertir else 1
         for row in self._ne_filas_de_libranza(aplicadas=revertir):
             att = row.attachment_id
@@ -1161,20 +1161,34 @@ class HrPayslip(models.Model):
                     att.l10n_co_saldo_pendiente + signo * (row.deferred - row.arrears_paid),
             })
             row.applied = not revertir
-            if row.rule_code == 'CO_LIQ_LIBRANZAS':
-                self._ne_cerrar_libranza_liquidada(att, revertir)
-                continue
-            if not revertir and att.has_total_amount and not att.remaining_amount \
+            if revertir:
+                self._ne_reabrir_libranza(row)
+            elif row.rule_code == 'CO_LIQ_LIBRANZAS':
+                self._ne_cerrar_libranza_liquidada(row)
+            elif att.has_total_amount and not att.remaining_amount \
                     and att.state == 'open' and att.employee_count == 1:
-                att.action_done()
+                self._ne_cerrar_libranza(row)
 
-    def _ne_cerrar_libranza_liquidada(self, att, revertir):
+    def _ne_cerrar_libranza(self, row):
+        """Q-115: el cierre que hace el módulo queda anotado en la fila, con la fecha de fin que tenía."""
+        att = row.attachment_id
+        row.write({'cerro_asignacion': True, 'fecha_fin_anterior': att.date_end})
+        att.action_done()
+
+    def _ne_reabrir_libranza(self, row):
+        """Q-115: al anular una fila, si el cierre lo hizo el módulo y vuelve a quedar saldo, la libranza se reabre con su fecha de fin. Un cierre a mano no se toca."""
+        att = row.attachment_id
+        cierre = row if row.cerro_asignacion else row.search([('attachment_id', '=', att.id), ('cerro_asignacion', '=', True)], limit=1)
+        if not cierre or att.state != 'close' or (att.has_total_amount and att.total_amount - att.paid_amount <= 0):
+            return
+        att.action_open()
+        att.date_end = cierre.fecha_fin_anterior
+        cierre.cerro_asignacion = False
+
+    def _ne_cerrar_libranza_liquidada(self, row):
         """Al confirmar la liquidacion la libranza se cierra y deja constancia
         del saldo que el trabajador sigue debiendo a la entidad."""
-        if revertir:
-            if att.state == 'close':
-                att.action_open()
-            return
+        att = row.attachment_id
         debe = att.remaining_amount if att.has_total_amount else att.l10n_co_saldo_pendiente
         if debe > 0:
             att.message_post(body=_(
@@ -1182,7 +1196,20 @@ class HrPayslip(models.Model):
                 'trabajador queda debiendo ese valor directamente a la entidad.',
                 saldo=debe))
         if att.state == 'open':
-            att.action_done()
+            self._ne_cerrar_libranza(row)
+
+    def _ne_validar_reparto_de_libranza(self):
+        """Q-115: al confirmar, lo repartido por libranza tiene que ser lo que descuenta la línea; si no, la hoja quedó con un reparto viejo y se anotaría un pago que no se descontó."""
+        for recibo in self.filtered(lambda r: not r.credit_note):
+            filas = recibo._ne_filas_de_libranza(aplicadas=False)
+            for codigo in ('CO_LIBRANZAS', 'CO_LIQ_LIBRANZAS'):
+                linea = abs(sum(recibo.line_ids.filtered(lambda l: l.code == codigo).mapped('total')))
+                repartido = sum(filas.filtered(lambda f: f.rule_code == codigo).mapped('amount'))
+                if recibo.currency_id.compare_amounts(linea, repartido):
+                    raise UserError(_(
+                        'No se puede confirmar «%(recibo)s» de %(empleado)s: la línea de libranza (%(linea)s) no coincide con lo repartido entre las libranzas (%(repartido)s). Pulse «Calcular hoja» y vuelva a confirmar; si ajustó '
+                        'el valor de la libranza en el recibo, quite el ajuste y cambie la cuota en la asignación salarial.', recibo=recibo.number or recibo.name, empleado=recibo.employee_id.name,
+                        linea=format_amount(self.env, linea, recibo.currency_id), repartido=format_amount(self.env, repartido, recibo.currency_id)))
 
     def _ne_refrescar_ibc_mensual(self):
         """Recalcula el IBC consolidado de cada empleado/mes afectado (idempotente)."""
@@ -1257,6 +1284,8 @@ class HrPayslip(models.Model):
         con_huella._ne_validar_periodo_de_cesantias()   # Q-78
         con_huella._ne_validar_fondo_de_cesantias()     # Q-78
         con_huella._ne_liq_validar_ces_anteriores()     # Q-134
+        self.env['l10n.co.payslip.tercero'].sudo().search([          # Q-115: un reparto de libranza de un cálculo anterior no sobrevive (la regla puede no volver a correr)
+            ('slip_id', 'in', con_huella.ids), ('rule_code', 'in', ('CO_LIBRANZAS', 'CO_LIQ_LIBRANZAS')), ('applied', '=', False)]).unlink()
         cifras_retencion = {}
         for company in self.company_id:
             recibos = self.filtered(lambda s, c=company: s.company_id == c).with_company(company)
@@ -1508,6 +1537,8 @@ class HrPayslip(models.Model):
             self.filtered(lambda r: r.state in ('done', 'paid'))._ne_exigir_cancelar_antes_su_reembolso(van_juntos=self)
         if vals.get('state') in ('done', 'paid'):
             self.filtered(lambda r: vals.get('credit_note', r.credit_note) and r.state not in ('done', 'paid'))._ne_exigir_recibo_que_respalde(van_juntos=self)
+        if vals.get('state') in ('draft', 'verify', 'cancel'):          # Q-115: por cualquier camino que saque un recibo de confirmado, su libranza se deshace
+            self.filtered(lambda r: r.state in ('done', 'paid'))._ne_solo_colombia()._ne_aplicar_libranzas(revertir=True)
         # Clase A (.335): un recibo de un documento mensual que pierde un pago (anular, borrador, cancelar, lote o cualquier otra escritura) no puede dejar enviable un XML que lo lleva.
         vigilados = self.filtered('l10n_co_ne_documento_id') if self._NE_CAMPOS_DEL_PAGO.intersection(vals) else self.browse()
         antes = {recibo.id: recibo.sudo()._ne_pagos_vigentes() for recibo in vigilados}
@@ -2173,6 +2204,7 @@ class HrPayslip(models.Model):
         colombia._ne_validar_prima_a_la_vez()      # Q-127: la retencion de la prima suma la del semestre
         colombia._ne_validar_retencion_incompleta()
         colombia._ne_validar_neto_no_negativo()
+        colombia.filtered(lambda r: r.state in ('draft', 'verify'))._ne_validar_reparto_de_libranza()          # Q-115
         colombia._ne_validar_retencion_reembolso()
         res = super(HrPayslip, self).action_payslip_done()
         colombia._ne_aplicar_libranzas()
