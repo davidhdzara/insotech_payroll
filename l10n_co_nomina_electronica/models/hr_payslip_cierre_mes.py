@@ -8,6 +8,7 @@ los confirmados no cambian. Fuera de esta entrega: la liquidación (CC-06), el t
 
 from odoo import _, models
 from odoo.exceptions import UserError
+from odoo.tools import formatLang
 
 _ESTRUCTURA = 'l10n_co_nomina_electronica.hr_payroll_structure_co_nomina'
 _ABIERTOS = ('draft', 'verify')
@@ -49,7 +50,44 @@ class HrPayslipCierreMes(models.Model):
 
     def _ne_mes_codigos_leidos(self):
         """Los códigos cuyas líneas de otros recibos del mes entran en el cálculo (huella)."""
-        return ()
+        return ('CO_IBC_SP', 'CO_IBC_SLN', 'CO_FSP')
+
+    # ── CC-02: fondo de solidaridad pensional (Ley 100/1993 arts. 18, 20 y 27) ──
+    def _ne_fsp_pct(self, ibc):
+        """Porcentaje del fondo para un ingreso base de ``ibc``, con los parámetros y tramos vigentes en el «Desde»; 0 por debajo del umbral."""
+        self.ensure_one()
+        smmlv = self._rule_parameter('l10n_co_smmlv', self.date_from)
+        if ibc < smmlv * self._rule_parameter('l10n_co_fsp_umbral_base', self.date_from):
+            return 0.0
+        pct = self._rule_parameter('l10n_co_fsp_pct_base', self.date_from)
+        for tramo in range(1, 6):
+            if ibc >= smmlv * self._rule_parameter('l10n_co_fsp_umbral_tier%s' % tramo, self.date_from):
+                pct = self._rule_parameter('l10n_co_fsp_pct_tier%s' % tramo, self.date_from)
+        return pct
+
+    def _ne_fsp_del_mes(self, ibc_propio):
+        """``(porcentaje, por descontar)`` en un recibo que completa el mes: la tarifa y la base del MES (con su tope) menos lo ya descontado. Negativo: se descontó de más."""
+        self.ensure_one()
+        previos = self._ne_mes_previos()
+        tope = self._rule_parameter('l10n_co_ibc_max_smmlv', self.date_from) * self._rule_parameter('l10n_co_smmlv', self.date_from)
+        ibc = min(max(ibc_propio + self._ne_mes_suma(previos, 'CO_IBC_SP') - self._ne_mes_suma(previos, 'CO_IBC_SLN'), 0.0), tope)
+        pct = self._ne_fsp_pct(ibc)
+        return pct, ibc * pct / 100.0 + self._ne_mes_suma(previos, 'CO_FSP')
+
+    def _ne_fsp(self, result_rules):
+        """Para ``CO_FSP``: ``(base, porcentaje)``; la línea es base por porcentaje. En un recibo que no completa el mes (o sin otros confirmados), su propio ingreso base. En el que completa, la base equivalente a lo que
+        falta del mes, para que el porcentaje de la línea (y del XML) siga siendo el de la tarifa."""
+        self.ensure_one()
+        if self._ne_no_cotiza_pension():
+            return 0.0, 0.0
+        ibc = max(0.0, result_rules['CO_IBC_SP']['total'] - result_rules['CO_IBC_SLN']['total'])
+        if not (self._ne_mes_ajusta() and self._ne_mes_previos()):
+            pct = self._ne_fsp_pct(ibc)
+            return (ibc, pct) if pct else (0.0, 0.0)
+        pct, falta = self._ne_fsp_del_mes(ibc)
+        if not pct or self.currency_id.compare_amounts(falta, 0.0) <= 0:
+            return 0.0, 0.0
+        return falta * 100.0 / pct, pct
 
     def _ne_mes_huella(self):
         """Lo que este recibo lee de las otras nóminas confirmadas del mes; ``None`` (sin otras o fuera de la nómina general) no cambia su huella."""
@@ -65,4 +103,11 @@ class HrPayslipCierreMes(models.Model):
     def _ne_textos_cierre_mes(self):
         """Avisos del recibo sobre lo del mes (no bloquean)."""
         self.ensure_one()
-        return []
+        textos = []
+        if self._ne_mes_ajusta() and self.line_ids and self._ne_mes_previos() and not self._ne_no_cotiza_pension():
+            ibc = max(0.0, self._ne_mes_suma(self, 'CO_IBC_SP') - self._ne_mes_suma(self, 'CO_IBC_SLN'))
+            _pct, falta = self._ne_fsp_del_mes(ibc)
+            if falta < -1.0:
+                textos.append(_('A %(empleado)s ya se le descontaron %(exceso)s de más del fondo de solidaridad pensional en el mes. El sistema no lo devuelve: revíselo con Contabilidad.',
+                                empleado=self.employee_id.name, exceso=formatLang(self.env, -falta, currency_obj=self.currency_id)))
+        return textos

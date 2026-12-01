@@ -30,3 +30,22 @@ class TestCierreMes(TestRetefuenteMes):
         self.assertIn(primera, segunda.l10n_co_ne_rete_sumados_ids)
         with self.assertRaisesRegex(UserError, 'lo tuvo en cuenta'):
             primera.action_payslip_cancel()
+
+    # ── CC-02: fondo de solidaridad por mes ──
+    def test_fsp_30_millones_quincenal_completa_el_mes_al_cierre(self):
+        contrato = self._contrato(salario=30000000.0)
+        primera = self._q1(contrato)
+        segunda = self._segunda(contrato)
+        self.assertAlmostEqual(self._total(primera, 'CO_FSP'), -150000.0, delta=1.0)
+        self.assertAlmostEqual(self._total(segunda, 'CO_FSP'), -270000.0, delta=1.0)
+        linea = segunda.line_ids.filtered(lambda l: l.code == 'CO_FSP')
+        self.assertAlmostEqual(linea.rate, 1.4)
+
+    def test_fsp_que_solo_supera_el_umbral_en_el_mes_y_mensual_igual(self):
+        contrato = self._contrato(salario=10000000.0)
+        primera = self._q1(contrato)
+        segunda = self._segunda(contrato)
+        self.assertFalse(primera.line_ids.filtered(lambda l: l.code == 'CO_FSP'))
+        self.assertAlmostEqual(self._total(segunda, 'CO_FSP'), -100000.0, delta=1.0)
+        mensual = self._recibo(self._contrato(salario=30000000.0, periodicidad='monthly'), date(2026, 9, 1), date(2026, 9, 30))
+        self.assertAlmostEqual(self._total(mensual, 'CO_FSP'), -420000.0, delta=1.0)

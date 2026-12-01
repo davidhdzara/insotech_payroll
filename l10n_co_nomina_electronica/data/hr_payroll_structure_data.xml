@@ -1161,48 +1161,14 @@ result_rate = payslip._rule_parameter('l10n_co_pct_pension_empleado', payslip.da
             <field name="struct_id" ref="hr_payroll_structure_co_nomina"/>
             <field name="condition_select">python</field>
             <field name="condition_python">
-# Aplica desde fsp_umbral_base SMMLV (Art. 27 Ley 100/1993)
-# H-017a (2026-10-11): misma fuente que CO_SALUD_EMP -- ver _ne_ibc_seguridad_social().
-# H-F1-06: el FSP es parte de la cotizacion a pension: no aplica si el empleado no cotiza a pension (payslip._ne_no_cotiza_pension())
-SMMLV = payslip._rule_parameter('l10n_co_smmlv', payslip.date_from)
-_umbral_base = payslip._rule_parameter('l10n_co_fsp_umbral_base', payslip.date_from)
-ibc = max(0.0, result_rules['CO_IBC_SP']['total'] - result_rules['CO_IBC_SLN']['total'])  # IBC unico (H-017b); en SLN el trabajador no paga su cuota ni nadie la asume
-result = ibc &gt;= SMMLV * _umbral_base and not payslip._ne_no_cotiza_pension()
+# CC-02: por MES en el recibo que lo completa (hr.payslip._ne_fsp). En SLN el trabajador no paga su cuota; quien no cotiza pensión no aporta.
+result = payslip._ne_fsp(result_rules)[0] &gt; 0
             </field>
             <field name="amount_select">code</field>
             <field name="amount_python_compute">
-# Tabla FSP: Art. 27 Ley 100/1993 (mod. Ley 797/2003) + Decreto 4982/2007.
-# Tarifa base desde fsp_umbral_base SMMLV, escala adicional por tramos
-# desde fsp_umbral_tier1 SMMLV (tramos de subsistencia).
-# H-017a (2026-10-11): misma fuente que CO_SALUD_EMP -- ver _ne_ibc_seguridad_social().
-SMMLV = payslip._rule_parameter('l10n_co_smmlv', payslip.date_from)
-ibc = max(0.0, result_rules['CO_IBC_SP']['total'] - result_rules['CO_IBC_SLN']['total'])  # IBC unico (H-017b); en SLN el trabajador no paga su cuota ni nadie la asume
-
-_pct_base = payslip._rule_parameter('l10n_co_fsp_pct_base', payslip.date_from) / 100
-_umbral_t1 = payslip._rule_parameter('l10n_co_fsp_umbral_tier1', payslip.date_from)
-_umbral_t2 = payslip._rule_parameter('l10n_co_fsp_umbral_tier2', payslip.date_from)
-_umbral_t3 = payslip._rule_parameter('l10n_co_fsp_umbral_tier3', payslip.date_from)
-_umbral_t4 = payslip._rule_parameter('l10n_co_fsp_umbral_tier4', payslip.date_from)
-_umbral_t5 = payslip._rule_parameter('l10n_co_fsp_umbral_tier5', payslip.date_from)
-_pct_t1 = payslip._rule_parameter('l10n_co_fsp_pct_tier1', payslip.date_from) / 100
-_pct_t2 = payslip._rule_parameter('l10n_co_fsp_pct_tier2', payslip.date_from) / 100
-_pct_t3 = payslip._rule_parameter('l10n_co_fsp_pct_tier3', payslip.date_from) / 100
-_pct_t4 = payslip._rule_parameter('l10n_co_fsp_pct_tier4', payslip.date_from) / 100
-_pct_t5 = payslip._rule_parameter('l10n_co_fsp_pct_tier5', payslip.date_from) / 100
-
-pct = _pct_base
-if ibc >= SMMLV * _umbral_t5:
-    pct = _pct_t5
-elif ibc >= SMMLV * _umbral_t4:
-    pct = _pct_t4
-elif ibc >= SMMLV * _umbral_t3:
-    pct = _pct_t3
-elif ibc >= SMMLV * _umbral_t2:
-    pct = _pct_t2
-elif ibc >= SMMLV * _umbral_t1:
-    pct = _pct_t1
-result = -abs(ibc)
-result_rate = pct * 100
+_base, _pct = payslip._ne_fsp(result_rules)
+result = -abs(_base)
+result_rate = _pct
             </field>
             <field name="appears_on_payslip" eval="True"/>
             <field name="l10n_co_ne_dian_concept">FondoSP</field>
